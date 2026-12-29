@@ -13,19 +13,21 @@ pub mod separation;
 pub mod theory;
 
 pub use acoustics::{
-    adat_capacity, delay_from_distance_m, room_axial_modes, speaker_headroom, AdatBudget,
+    adat_capacity, dbu_to_dbv, dbu_to_vrms, delay_from_distance_m, delay_from_distance_temp,
+    room_axial_modes, speaker_current_amps, speaker_headroom, speed_of_sound_c, AdatBudget,
     DelayResult, RoomModes, SpeakerHeadroom,
 };
 pub use analysis::{
-    analyze_voice_history, classify_voice_range, freq_to_note, stereo_phase_correlation,
-    PitchResult, VoiceMetrics, YinPitchDetector,
+    analyze_voice_history, analyze_voice_timbre, classify_tessiture_from_midi,
+    classify_voice_range, freq_to_note, freq_to_note_with_ref, midi_to_note_fr,
+    stereo_phase_correlation, PitchResult, VoiceMetrics, VoiceTimbreMetrics, YinPitchDetector,
 };
 pub use biquad::{Biquad, BiquadKind, Hpf24};
 pub use dynamics::{measure_true_peak_4x_linear, LimiterMode, TruePeakMasterLimiter};
 pub use fft::{RtaAnalyzer, FFT_SIZE, RTA_BINS};
 pub use generator::{
-    ChordSynth, DroneSynth, MetronomeEngine, SignalGenerator, SignalKind, Subdivision,
-    TimeSignature, VocalisePlayer,
+    tempo_marking_fr, ChannelRoute, ChordSynth, DroneSynth, MetronomeEngine, SignalGenerator,
+    SignalKind, Subdivision, TimeSignature, VocalisePlayer,
 };
 pub use looper::ABLooper;
 pub use loudness::{LoudnessMeter, LoudnessSnapshot};
@@ -36,7 +38,9 @@ pub use separation::{
     SeparatedStems, SeparationReport, CIRCLE_OF_FIFTHS,
 };
 pub use theory::{
-    chord_qualities, chord_tones, root_names, scale_kinds, scale_tones, ChordResult, ScaleResult,
+    chord_qualities, chord_tones, diatonic_chords_for_key, nearest_string_deviation,
+    progressions_for_key, root_names, scale_kinds, scale_tones, ChordResult, DiatonicProgression,
+    InstrumentTuning, ScaleResult, INSTRUMENT_TUNINGS,
 };
 
 #[inline]

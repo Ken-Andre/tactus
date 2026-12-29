@@ -8,8 +8,8 @@ use std::thread;
 use core_dsp::{
     dynamics::{LimiterMode, TruePeakMasterLimiter},
     generator::{
-        ChordSynth, DroneSynth, MetronomeEngine, SignalGenerator, SignalKind, Subdivision,
-        TimeSignature, VocalisePlayer,
+        ChannelRoute, ChordSynth, DroneSynth, MetronomeEngine, SignalGenerator, SignalKind,
+        Subdivision, TimeSignature, VocalisePlayer,
     },
     lin_to_db,
     looper::ABLooper,
@@ -36,12 +36,16 @@ pub struct AudioTelemetry {
     pub peak_dbfs: f32,
     pub rms_dbfs: f32,
     pub current_beat: u8,
+    pub metro_bar: u32,
+    pub metro_bpm_live: f32,
+    pub metro_gap_muted: bool,
     pub stems_pos_frac: f32,
     pub stems_playing: bool,
     pub looper_pos_frac: f32,
     pub looper_playing: bool,
     pub vocalise_active: bool,
     pub vocalise_freq_hz: f32,
+    pub vocalise_progress: f32,
     pub blocks: u64,
 }
 
@@ -82,12 +86,22 @@ pub enum AudioCommand {
         kind: SignalKind,
         freq_hz: f32,
         level_dbfs: f32,
+        route: ChannelRoute,
     },
     SetMetronome {
         active: bool,
         bpm: f32,
         sig: TimeSignature,
         subdiv: Subdivision,
+    },
+    SetMetronomeAccents([u8; 8]),
+    SetMetronomeTrainer {
+        enabled: bool,
+        step_bpm: f32,
+        every_bars: u32,
+        target_bpm: f32,
+        gap_play_bars: u32,
+        gap_mute_bars: u32,
     },
     SetDrone {
         active: bool,
@@ -98,8 +112,11 @@ pub enum AudioCommand {
         program: usize,
         low_midi: f32,
         high_midi: f32,
+        tempo_bpm: f32,
+        looping: bool,
     },
     StopVocalise,
+    SetPhaseInvertRight(bool),
     LoadLooper {
         left: Vec<f32>,
         right: Vec<f32>,
@@ -315,12 +332,16 @@ pub struct AudioEngineHandle {
     peak_bits: Arc<AtomicU32>,
     rms_bits: Arc<AtomicU32>,
     beat: Arc<AtomicU8>,
+    metro_bar: Arc<AtomicU32>,
+    metro_bpm_bits: Arc<AtomicU32>,
+    metro_gap_muted: Arc<AtomicBool>,
     stems_pos_bits: Arc<AtomicU32>,
     stems_playing: Arc<AtomicBool>,
     looper_pos_bits: Arc<AtomicU32>,
     looper_playing: Arc<AtomicBool>,
     vocalise_active: Arc<AtomicBool>,
     vocalise_freq_bits: Arc<AtomicU32>,
+    vocalise_prog_bits: Arc<AtomicU32>,
     blocks: Arc<AtomicU64>,
     input_sink: Arc<Mutex<AnalysisSink>>,
     loopback_sink: Arc<Mutex<AnalysisSink>>,
@@ -336,12 +357,16 @@ impl AudioEngineHandle {
         let peak_bits = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
         let rms_bits = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
         let beat = Arc::new(AtomicU8::new(0));
+        let metro_bar = Arc::new(AtomicU32::new(1));
+        let metro_bpm_bits = Arc::new(AtomicU32::new(96.0_f32.to_bits()));
+        let metro_gap_muted = Arc::new(AtomicBool::new(false));
         let stems_pos_bits = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
         let stems_playing = Arc::new(AtomicBool::new(false));
         let looper_pos_bits = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
         let looper_playing = Arc::new(AtomicBool::new(false));
         let vocalise_active = Arc::new(AtomicBool::new(false));
         let vocalise_freq_bits = Arc::new(AtomicU32::new(220.0_f32.to_bits()));
+        let vocalise_prog_bits = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
         let blocks = Arc::new(AtomicU64::new(0));
         let output_running = Arc::new(AtomicBool::new(false));
         let input_running = Arc::new(AtomicBool::new(false));
@@ -353,12 +378,16 @@ impl AudioEngineHandle {
         let pk_cb = peak_bits.clone();
         let rms_cb = rms_bits.clone();
         let beat_cb = beat.clone();
+        let mbar_cb = metro_bar.clone();
+        let mbpm_cb = metro_bpm_bits.clone();
+        let mgap_cb = metro_gap_muted.clone();
         let sp_cb = stems_pos_bits.clone();
         let spl_cb = stems_playing.clone();
         let lp_cb = looper_pos_bits.clone();
         let lpl_cb = looper_playing.clone();
         let va_cb = vocalise_active.clone();
         let vf_cb = vocalise_freq_bits.clone();
+        let vp_cb = vocalise_prog_bits.clone();
         let blk_cb = blocks.clone();
         let out_run_cb = output_running.clone();
         let lb_cb = loopback_sink.clone();
@@ -395,6 +424,7 @@ impl AudioEngineHandle {
             let mut stems = StemPlayer::new();
             let mut lim = TruePeakMasterLimiter::new(sr as f32, LimiterMode::Live, -1.0, 30.0, true);
             let mut muted = false;
+            let mut invert_r = false;
 
             let stream = device.build_output_stream(
                 &config,
@@ -406,8 +436,10 @@ impl AudioEngineHandle {
                                 kind,
                                 freq_hz,
                                 level_dbfs,
+                                route,
                             } => {
                                 gen_on = active;
+                                gen.set_route(route);
                                 gen.configure(kind, freq_hz, level_dbfs);
                             }
                             AudioCommand::SetMetronome {
@@ -417,6 +449,26 @@ impl AudioEngineHandle {
                                 subdiv,
                             } => {
                                 met.configure_full(active, bpm, sig, subdiv);
+                            }
+                            AudioCommand::SetMetronomeAccents(accents) => {
+                                met.set_beat_accents(accents);
+                            }
+                            AudioCommand::SetMetronomeTrainer {
+                                enabled,
+                                step_bpm,
+                                every_bars,
+                                target_bpm,
+                                gap_play_bars,
+                                gap_mute_bars,
+                            } => {
+                                met.set_trainer(
+                                    enabled,
+                                    step_bpm,
+                                    every_bars,
+                                    target_bpm,
+                                    gap_play_bars,
+                                    gap_mute_bars,
+                                );
                             }
                             AudioCommand::SetDrone { active, freq_hz } => {
                                 drone.configure(active, freq_hz);
@@ -428,10 +480,15 @@ impl AudioEngineHandle {
                                 program,
                                 low_midi,
                                 high_midi,
+                                tempo_bpm,
+                                looping,
                             } => {
-                                vocalise.start(program, low_midi, high_midi);
+                                vocalise.start_with_options(
+                                    program, low_midi, high_midi, tempo_bpm, looping,
+                                );
                             }
                             AudioCommand::StopVocalise => vocalise.stop(),
+                            AudioCommand::SetPhaseInvertRight(inv) => invert_r = inv,
                             AudioCommand::LoadLooper {
                                 left,
                                 right,
@@ -493,15 +550,21 @@ impl AudioEngineHandle {
                         let (l, r) = if muted {
                             (0.0, 0.0)
                         } else {
-                            let g = if gen_on { gen.next_sample() } else { 0.0 };
+                            let (gl, gr) = if gen_on { gen.next_stereo() } else { (0.0, 0.0) };
                             let m = met.next_sample();
                             let d = drone.next_sample();
                             let c = chord.next_sample();
                             let v = vocalise.next_sample();
                             let (ll, lr) = looper.next_stereo();
                             let (sl, sr_s) = stems.next_stereo();
-                            let mono = g + m + d + c + v;
-                            lim.process_stereo(mono + ll + sl, mono + lr + sr_s)
+                            let mono = m + d + c + v;
+                            let out_l = gl + mono + ll + sl;
+                            let out_r = if invert_r {
+                                -(gr + mono + lr + sr_s)
+                            } else {
+                                gr + mono + lr + sr_s
+                            };
+                            lim.process_stereo(out_l, out_r)
                         };
                         if let Some(ref mut sink) = lb_guard {
                             sink.push(l, r);
@@ -531,12 +594,16 @@ impl AudioEngineHandle {
                     pk_cb.store(pk.to_bits(), Ordering::Relaxed);
                     rms_cb.store(rms.to_bits(), Ordering::Relaxed);
                     beat_cb.store(met.current_beat() as u8, Ordering::Relaxed);
+                    mbar_cb.store(met.current_bar(), Ordering::Relaxed);
+                    mbpm_cb.store(met.current_bpm().to_bits(), Ordering::Relaxed);
+                    mgap_cb.store(met.is_gap_muted(), Ordering::Relaxed);
                     sp_cb.store(stems.pos_frac().to_bits(), Ordering::Relaxed);
                     spl_cb.store(stems.playing, Ordering::Relaxed);
                     lp_cb.store(looper.playhead_frac().to_bits(), Ordering::Relaxed);
                     lpl_cb.store(looper.is_playing(), Ordering::Relaxed);
                     va_cb.store(vocalise.is_active(), Ordering::Relaxed);
                     vf_cb.store(vocalise.current_freq_hz().to_bits(), Ordering::Relaxed);
+                    vp_cb.store(vocalise.progress_frac().to_bits(), Ordering::Relaxed);
                     blk_cb.fetch_add(1, Ordering::Relaxed);
                 },
                 |err| eprintln!("Erreur flux sortie audio : {err}"),
@@ -628,12 +695,16 @@ impl AudioEngineHandle {
             peak_bits,
             rms_bits,
             beat,
+            metro_bar,
+            metro_bpm_bits,
+            metro_gap_muted,
             stems_pos_bits,
             stems_playing,
             looper_pos_bits,
             looper_playing,
             vocalise_active,
             vocalise_freq_bits,
+            vocalise_prog_bits,
             blocks,
             input_sink,
             loopback_sink,
@@ -680,12 +751,16 @@ impl AudioEngineHandle {
             peak_dbfs: lin_to_db(pk),
             rms_dbfs: lin_to_db(rms),
             current_beat: self.beat.load(Ordering::Relaxed),
+            metro_bar: self.metro_bar.load(Ordering::Relaxed),
+            metro_bpm_live: f32::from_bits(self.metro_bpm_bits.load(Ordering::Relaxed)),
+            metro_gap_muted: self.metro_gap_muted.load(Ordering::Relaxed),
             stems_pos_frac: f32::from_bits(self.stems_pos_bits.load(Ordering::Relaxed)),
             stems_playing: self.stems_playing.load(Ordering::Relaxed),
             looper_pos_frac: f32::from_bits(self.looper_pos_bits.load(Ordering::Relaxed)),
             looper_playing: self.looper_playing.load(Ordering::Relaxed),
             vocalise_active: self.vocalise_active.load(Ordering::Relaxed),
             vocalise_freq_hz: f32::from_bits(self.vocalise_freq_bits.load(Ordering::Relaxed)),
+            vocalise_progress: f32::from_bits(self.vocalise_prog_bits.load(Ordering::Relaxed)),
             blocks: self.blocks.load(Ordering::Relaxed),
         }
     }

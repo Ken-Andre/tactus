@@ -1,62 +1,10 @@
 import { LineEdit } from "std-widgets.slint";
 import { TactusTheme } from "../../../crates/core-ui/ui/tokens.slint";
-
-component TactusSlider inherits Rectangle {
-    in-out property <float> value: 0.5;
-    in property <float> minimum: 0.0;
-    in property <float> maximum: 1.0;
-    in property <color> fill-color: TactusTheme.accent;
-    in property <color> track-color: TactusTheme.bg-track;
-    in property <color> thumb-color: #ffffff;
-    in property <color> thumb-border: TactusTheme.accent;
-    callback changed(float);
-
-    height: 20px;
-    min-width: 48px;
-    background: transparent;
-
-    property <float> norm: clamp((root.value - root.minimum) / max(0.0001, root.maximum - root.minimum), 0.0, 1.0);
-
-    Rectangle {
-        y: (parent.height - 4px) / 2;
-        height: 4px;
-        border-radius: 2px;
-        background: root.track-color;
-
-        Rectangle {
-            x: 0px;
-            width: parent.width * root.norm;
-            height: 4px;
-            border-radius: 2px;
-            background: root.fill-color;
-        }
-    }
-
-    Rectangle {
-        x: clamp(root.width * root.norm - 6px, 0px, max(0px, root.width - 12px));
-        y: (parent.height - 12px) / 2;
-        width: 12px;
-        height: 12px;
-        border-radius: 6px;
-        background: root.thumb-color;
-        border-width: 1.5px;
-        border-color: root.thumb-border;
-    }
-
-    TouchArea {
-        function update(mx: length) {
-            let frac = clamp(mx / max(1px, root.width), 0.0, 1.0);
-            root.value = root.minimum + frac * (root.maximum - root.minimum);
-            root.changed(root.value);
-        }
-        clicked => { update(self.mouse-x); }
-        moved => {
-            if (self.pressed) {
-                update(self.mouse-x);
-            }
-        }
-    }
-}
+import {
+    TactusSlider, NavItem, SubTab, ActionBtn, Chip, MetricCard,
+    ChordCell, StemRow, CacheRow, LeadSheetRow, StringBtnData,
+    DiatonicChordData, ProgRowData, BeatPadData,
+} from "widgets.slint";
 
 import "../../../assets-bundled/fonts/IBMPlexSans-Regular.ttf";
 import "../../../assets-bundled/fonts/IBMPlexSans-Medium.ttf";
@@ -64,145 +12,21 @@ import "../../../assets-bundled/fonts/IBMPlexSans-SemiBold.ttf";
 import "../../../assets-bundled/fonts/IBMPlexMono-Regular.ttf";
 import "../../../assets-bundled/fonts/IBMPlexMono-SemiBold.ttf";
 
-export struct ChordCell {
-    bar: string,
-    symbol: string,
-    degree: string,
-    active: bool,
-}
-
-export struct StemRow {
-    name: string,
-    db-text: string,
-    level: float,
-    solo: bool,
-    mute: bool,
-    swatch: color,
-}
-
-export struct CacheRow {
-    hash: string,
-    title: string,
-    meta: string,
-    size-text: string,
-}
-
-component NavItem inherits Rectangle {
-    in property <string> label;
-    in property <bool> active;
-    in property <image> icon;
-    in property <image> icon-active;
-    callback clicked();
-
-    height: 38px;
-    border-radius: 6px;
-    background: root.active ? TactusTheme.bg-nav-active : (ta.has-hover ? TactusTheme.bg-track : transparent);
-
-    if root.active : Rectangle {
-        x: 0px;
-        y: 8px;
-        width: 3px;
-        height: 22px;
-        border-radius: 1.5px;
-        background: TactusTheme.accent;
-    }
-
-    HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 10px;
-        spacing: 10px;
-        alignment: start;
-
-        Image {
-            source: root.active ? root.icon-active : root.icon;
-            width: 16px;
-            height: 16px;
-            y: (parent.height - 16px) / 2;
-        }
-        Text {
-            text: root.label;
-            font-size: 13px;
-            font-weight: root.active ? 600 : 400;
-            color: root.active ? TactusTheme.text-primary : TactusTheme.text-secondary;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-    }
-
-    ta := TouchArea { clicked => { root.clicked(); } }
-}
-
-component SubTab inherits Rectangle {
-    in property <string> label;
-    in property <bool> active;
-    callback clicked();
-
-    height: 30px;
-    min-width: 78px;
-    border-radius: 6px;
-    background: root.active ? TactusTheme.bg-surface : transparent;
-    border-width: root.active ? 1px : 0px;
-    border-color: TactusTheme.border-default;
-
-    HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        Text {
-            text: root.label;
-            font-size: 12.5px;
-            font-weight: root.active ? 600 : 500;
-            color: root.active ? TactusTheme.text-primary : TactusTheme.text-secondary;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-    }
-    TouchArea { clicked => { root.clicked(); } }
-}
-
-component ActionBtn inherits Rectangle {
-    in property <string> label;
-    in property <bool> primary: false;
-    callback clicked();
-
-    height: 32px;
-    min-width: 76px;
-    border-radius: 7px;
-    background: root.primary
-        ? (ta.has-hover ? TactusTheme.accent-hover : TactusTheme.accent)
-        : (ta.has-hover ? TactusTheme.bg-surface-subtle : TactusTheme.bg-surface);
-    border-width: 1px;
-    border-color: root.primary ? TactusTheme.accent-hover : TactusTheme.border-strong;
-
-    HorizontalLayout {
-        padding-left: 13px;
-        padding-right: 13px;
-        Text {
-            text: root.label;
-            font-size: 12.5px;
-            font-weight: root.primary ? 600 : 500;
-            color: root.primary ? #ffffff : TactusTheme.text-primary;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-    }
-    ta := TouchArea { clicked => { root.clicked(); } }
-}
-
 export component OutilsWindow inherits Window {
     title: "Tactus Outils";
     icon: @image-url("../../../assets-bundled/icons/app_outils.png");
     preferred-width: 1180px;
     preferred-height: 690px;
-    min-width: 960px;
-    min-height: 600px;
+    min-width: 980px;
+    min-height: 620px;
     background: TactusTheme.bg-canvas;
     default-font-family: TactusTheme.font-sans;
 
     in-out property <bool> dark-mode <=> TactusTheme.dark;
-    in-out property <int> active-page: 0;      // 0=Voix, 1=Séparation, 2=Pratique, 3=Trousse
+    in-out property <int> active-page: 0;
     in-out property <int> sub-tab: 0;
     in-out property <bool> show-onboarding: true;
-    in-out property <string> hint-text: "Premier réglage : chante une note tenue de 3 secondes.";
+    in-out property <string> hint-text: "Premier réglage : chante une note tenue ou lance une vocalise.";
     in-out property <string> ram-footer: "24 Mo · hors ligne";
     in-out property <string> status-left: "Entrée : signal interne · 48 kHz · 24 bit";
     in-out property <string> status-right: "Tactus Outils 0.1.0";
@@ -217,14 +41,27 @@ export component OutilsWindow inherits Window {
     in property <string> voix-range-name: "Baryton";
     in property <string> voix-range-comfort: "Confort : Do3 – Do4";
     in property <string> voix-range-high: "Fa4";
+    in property <string> voix-span-text: "22 st (1 oct. 10 st)";
+    in property <float> voix-range-start-frac: 0.18;
+    in property <float> voix-range-width-frac: 0.46;
     in-out property <int> vocalise-idx: 0;
     in property <bool> vocalise-playing: false;
-    in property <string> timbre-summary: "Fondamentale : 220 Hz · Formants stables · Vibrato : 0,0 Hz";
+    in-out property <float> vocalise-tempo: 96;
+    in-out property <int> vocalise-shift: 0;
+    in-out property <bool> vocalise-loop: false;
+    in property <float> vocalise-progress: 0.0;
+    in property <string> vocalise-target-note: "Do3";
+    in property <string> timbre-centroid-text: "—";
+    in property <string> timbre-hnr-text: "—";
+    in property <string> timbre-presence-text: "—";
+    in property <string> timbre-rms-text: "−∞ dBFS";
     in property <string> vibrato-rate-text: "0,0 Hz";
     in property <string> vibrato-depth-text: "±0 cents";
     in property <string> voice-stability-text: "—";
     in property <string> voice-key-text: "—";
     in property <string> analyzed-file-key: "Aucun fichier analysé";
+    in-out property <int> adapt-song-key: 2;
+    in property <string> adapt-result-text: "Transp. : 0 st · Capo 0 · Cible : Ré majeur";
 
     // === Family 1: SÉPARATION ===
     in property <image> stems-canvas;
@@ -244,30 +81,57 @@ export component OutilsWindow inherits Window {
     in property <[StemRow]> stems-rows: [];
     in property <[ChordCell]> chord-cells: [];
     in property <[CacheRow]> cache-entries: [];
-    in property <string> sep-cache-info: "Cache : 1 morceau · DSP 4 pistes hors ligne";
+    in property <string> sep-cache-info: "Cache : 1 morceau(x) (12 Ko)";
+    // Sub-tab 1: Accords / Gammes dictionary
+    in-out property <int> dict-mode: 0; // 0=Accords, 1=Gammes
+    in-out property <int> dict-root: 2; // Ré
+    in-out property <int> dict-quality: 3; // m7
+    in-out property <int> dict-scale: 0;
+    in property <string> dict-title: "Ré m7";
+    in property <string> dict-intervals: "1 - b3 - 5 - b7";
+    in property <string> dict-notes-fr: "Ré · Fa · La · Do";
+    in property <string> dict-notes-intl: "D · F · A · C";
+    in property <string> dict-freqs: "293,7 · 349,2 · 440,0 · 523,3 Hz";
+    in property <image> dict-guitar-img;
+    in property <image> dict-piano-img;
+    in property <string> dict-guitar-label: "Guitare · x-x-0-2-1-1";
+    // Sub-tab 2: Lead Sheet & Export
+    in-out property <int> lead-capo: 0;
+    in property <[LeadSheetRow]> lead-rows: [];
 
     // === Family 2: PRATIQUE ===
     in property <image> looper-canvas;
     in property <image> tuner-img;
     in property <image> cof-img;
     in property <string> loop-file: "Boucle_Demo_48kHz.wav";
-    in property <string> loop-range-text: "Boucle : 00:03.0 – 00:08.6";
+    in property <string> loop-range-text: "Boucle : 00:01.5 – 00:04.3";
     in property <bool> loop-playing: false;
     in-out property <float> loop-speed: 0.75;
     in-out property <int> loop-semi: 0;
     in-out property <float> loop-a: 0.25;
     in-out property <float> loop-b: 0.72;
-    in-out property <int> loop-place-mode: 0; // 0=A, 1=B
+    in-out property <int> loop-place-mode: 0;
     in property <string> tuner-note: "Mi2";
     in property <string> tuner-freq: "82,4 Hz";
     in property <string> tuner-cents: "−1 cent";
     in property <bool> tuner-in-tune: true;
-    in-out property <int> tuner-mode: 0; // 0=Chromatique, 1=Guitare
+    in-out property <int> tuner-a4-idx: 1; // 0=432, 1=440, 2=442, 3=444
+    in-out property <int> tuner-tuning: 0; // -1=Chromatique, 0..5=instruments
+    in property <[StringBtnData]> tuner-strings: [];
+    in property <string> tuner-guide-text: "Cible : E2 (82,4 Hz) · Juste";
     in-out property <float> metro-bpm: 96;
-    in-out property <int> metro-sig: 3;  // 0=2/4, 1=3/4, 2=4/4, 3=6/8
-    in-out property <int> metro-subdiv: 1; // 0=Noire, 1=Croche, 2=Triolet
+    in-out property <int> metro-sig: 3; // 0=2/4, 1=3/4, 2=4/4, 3=6/8, 4=5/4, 5=7/8
+    in-out property <int> metro-subdiv: 1;
     in property <bool> metro-playing: false;
     in property <int> metro-beat: 0;
+    in property <string> metro-marking: "Andante";
+    in property <string> metro-bar-text: "Mes. 1";
+    in property <[BeatPadData]> beat-pads: [];
+    in-out property <bool> trainer-enabled: false;
+    in-out property <int> trainer-step: 2;
+    in-out property <int> trainer-every: 4;
+    in-out property <int> trainer-target: 132;
+    in-out property <int> gap-mode: 0; // 0=Off, 1=3+1, 2=2+2
     in property <int> cof-selected: 2;
     in property <string> cof-major-label: "Ré";
     in property <string> cof-rel-label: "Relatif : sim · Armure : 2# (Fa#, Do#)";
@@ -275,38 +139,69 @@ export component OutilsWindow inherits Window {
     in property <string> drone-label: "Bourdon : Ré2";
     in property <string> drone-freq-text: "73,4 Hz";
     in property <bool> drone-active: false;
+    in property <[DiatonicChordData]> diatonic-chords: [];
+    in property <[ProgRowData]> progressions: [];
 
     // === Family 3: TROUSSE ===
     in property <image> rta-img;
     in property <image> meters-img;
     in property <image> phase-img;
+    in property <string> rta-dom-text: "Pic : —";
     in property <string> phase-corr-text: "+1,00";
     in property <string> phase-bal-text: "Centre (0,00)";
+    in property <string> phase-polarity-text: "Polarité : + Positive";
+    in-out property <bool> phase-invert-r: false;
     in-out property <float> rta-cursor-hz: 250;
     in property <string> tp-max-text: "−60,0";
     in property <string> lufs-m-text: "−70,0";
     in property <string> lufs-s-text: "−70,0";
     in property <string> lufs-i-text: "−70,0";
-    in-out property <int> gen-kind: 0;       // 0=Rose, 1=Blanc, 2=Sinus, 3=Balayage, 4=Impulsion
+    in-out property <int> gen-kind: 0;
     in-out property <float> gen-level-db: -20.0;
+    in-out property <float> gen-freq-norm: 0.566; // log 20..16000 -> ~1000 Hz
+    in property <string> gen-freq-text: "1 000 Hz";
+    in-out property <int> gen-route: 0; // 0=Stéréo, 1=L, 2=R, 3=L/−R
     in property <bool> gen-active: false;
     in-out property <bool> loopback-mode: true;
+    // Calculators
     in-out property <string> calc-dist-m: "12.0";
-    in property <string> calc-delay-out: "34,99 ms · 1 679 smp";
+    in-out property <string> calc-temp-c: "20";
+    in property <string> calc-delay-out: "34,94 ms · 1 677 smp";
+    in property <string> calc-comb-out: "1er creux peigne : 14,3 Hz";
+    in-out property <string> calc-room-l: "12.0";
+    in-out property <string> calc-room-w: "8.0";
+    in-out property <string> calc-room-h: "4.0";
+    in property <string> calc-room-vol: "384 m³";
+    in property <string> calc-room-modes: "L 14,3 Hz · l 21,4 Hz · H 42,9 Hz";
+    in property <string> calc-room-rt60: "RT60 : 0,73 s · Schroeder : 87 Hz";
     in-out property <int> calc-adat-sr: 48000;
-    in property <string> calc-adat-out: "8 ch / fibre (96 kHz : 4 ch)";
+    in-out property <int> calc-adat-fibers: 1;
+    in property <string> calc-adat-out: "8 ch (1 fibre · 48 kHz)";
     in-out property <string> calc-watts: "300";
+    in-out property <string> calc-ohms: "8";
+    in-out property <string> calc-sens: "95";
     in property <string> calc-spl-out: "119,8 dB SPL @ 1 m";
+    in property <string> calc-spl-dist-out: "98,2 dB SPL @ 12 m";
+    in property <string> calc-elec-out: "49,0 Vrms · 6,1 A";
+    in-out property <string> calc-dbu: "4.0";
+    in property <string> calc-dbu-out: "1,23 Vrms · +1,8 dBV";
 
+    // Callbacks
     callback select-page(int);
     callback dismiss-onboarding();
+    callback capture-tessiture(int); // 0=low, 1=high, 2=reset
     callback toggle-vocalise();
     callback next-vocalise();
+    callback vocalise-options-changed();
     callback audition-note(int);
     callback piano-clicked(float, float);
     callback analyze-key-file();
+    callback select-adapt-key(int);
     callback import-audio();
     callback export-midi-xml();
+    callback export-mix-wav24();
+    callback export-lead-txt();
+    callback export-stems-wav24();
     callback toggle-stems-play();
     callback toggle-stems-loop();
     callback seek-stems(float);
@@ -315,22 +210,37 @@ export component OutilsWindow inherits Window {
     callback stem-level(int, float);
     callback select-chord-bar(int);
     callback change-sep-transpose(int);
+    callback dict-changed();
+    callback play-dict-chord();
+    callback change-lead-capo(int);
     callback delete-cache-item(string);
     callback clear-cache();
     callback toggle-looper-play();
     callback import-looper-audio();
     callback looper-waveform-clicked(float);
+    callback looper-nudge(int, float); // 0=A, 1=B, 2=reset
     callback looper-params-changed();
+    callback select-tuner-a4(int);
+    callback select-tuner-tuning(int);
+    callback audition-freq(float);
     callback toggle-metro();
     callback tap-tempo();
     callback change-metro-bpm(float);
     callback select-metro-sig(int);
     callback select-metro-subdiv(int);
+    callback cycle-beat-accent(int);
+    callback trainer-changed();
     callback select-cof-key(int);
     callback cof-clicked(float, float);
     callback toggle-drone();
+    callback play-diatonic-chord(int);
+    callback play-progression(int);
+    callback play-cof-scale();
     callback toggle-gen();
     callback gen-params-changed();
+    callback set-gen-freq-hz(float);
+    callback export-gen-wav24();
+    callback toggle-phase-invert();
     callback send-polarity-pulse();
     callback reset-peak-hold();
     callback toggle-loopback();
@@ -342,14 +252,9 @@ export component OutilsWindow inherits Window {
     HorizontalLayout {
         // === LEFT NAVIGATION RAIL ===
         Rectangle {
-            width: 224px;
+            width: 220px;
             background: TactusTheme.bg-rail;
-
-            Rectangle {
-                x: parent.width - 1px;
-                width: 1px;
-                background: TactusTheme.border-default;
-            }
+            Rectangle { x: parent.width - 1px; width: 1px; background: TactusTheme.border-default; }
 
             VerticalLayout {
                 padding-top: 20px;
@@ -360,76 +265,46 @@ export component OutilsWindow inherits Window {
 
                 HorizontalLayout {
                     padding-left: 4px;
-                    padding-bottom: 22px;
+                    padding-bottom: 20px;
                     spacing: 10px;
                     alignment: start;
-
-                    Image {
-                        source: @image-url("../../../assets-bundled/icons/app_outils.svg");
-                        width: 26px;
-                        height: 26px;
-                    }
-                    Text {
-                        text: "Tactus Outils";
-                        font-size: 16px;
-                        font-weight: 600;
-                        color: TactusTheme.text-primary;
-                        vertical-alignment: center;
-                    }
+                    Image { source: @image-url("../../../assets-bundled/icons/app_outils.svg"); width: 26px; height: 26px; }
+                    Text { text: "Tactus Outils"; font-size: 16px; font-weight: 600; color: TactusTheme.text-primary; vertical-alignment: center; }
                 }
 
                 NavItem {
-                    label: "Voix";
-                    active: root.active-page == 0;
+                    label: "Voix"; active: root.active-page == 0;
                     icon: @image-url("../../../assets-bundled/icons/nav_voix.svg");
                     icon-active: @image-url("../../../assets-bundled/icons/nav_voix_active.svg");
                     clicked => { root.select-page(0); }
                 }
                 NavItem {
-                    label: "Séparation et partitions";
-                    active: root.active-page == 1;
+                    label: "Séparation et partitions"; active: root.active-page == 1;
                     icon: @image-url("../../../assets-bundled/icons/nav_separation.svg");
                     icon-active: @image-url("../../../assets-bundled/icons/nav_separation_active.svg");
                     clicked => { root.select-page(1); }
                 }
                 NavItem {
-                    label: "Pratique quotidienne";
-                    active: root.active-page == 2;
+                    label: "Pratique quotidienne"; active: root.active-page == 2;
                     icon: @image-url("../../../assets-bundled/icons/nav_pratique.svg");
                     icon-active: @image-url("../../../assets-bundled/icons/nav_pratique_active.svg");
                     clicked => { root.select-page(2); }
                 }
                 NavItem {
-                    label: "Trousse terrain";
-                    active: root.active-page == 3;
+                    label: "Trousse terrain"; active: root.active-page == 3;
                     icon: @image-url("../../../assets-bundled/icons/nav_trousse.svg");
                     icon-active: @image-url("../../../assets-bundled/icons/nav_trousse_active.svg");
                     clicked => { root.select-page(3); }
                 }
 
                 Rectangle { vertical-stretch: 1; }
-
-                Rectangle {
-                    height: 1px;
-                    background: TactusTheme.border-default;
-                }
+                Rectangle { height: 1px; background: TactusTheme.border-default; }
                 HorizontalLayout {
-                    padding-top: 8px;
-                    padding-left: 4px;
-                    padding-right: 4px;
-                    alignment: space-between;
-                    Text {
-                        text: root.ram-footer;
-                        font-family: TactusTheme.font-mono;
-                        font-size: 11px;
-                        color: TactusTheme.text-muted;
-                        vertical-alignment: center;
-                    }
+                    padding-top: 8px; padding-left: 4px; padding-right: 4px; alignment: space-between;
+                    Text { text: root.ram-footer; font-family: TactusTheme.font-mono; font-size: 11px; color: TactusTheme.text-muted; vertical-alignment: center; }
                     Text {
                         text: TactusTheme.dark ? "Clair" : "Sombre";
-                        font-size: 11px;
-                        color: TactusTheme.text-secondary;
-                        vertical-alignment: center;
+                        font-size: 11px; color: TactusTheme.text-secondary; vertical-alignment: center;
                         TouchArea { clicked => { root.toggle-theme(); } }
                     }
                 }
@@ -448,23 +323,13 @@ export component OutilsWindow inherits Window {
                 Rectangle { y: parent.height - 1px; height: 1px; background: TactusTheme.border-default; }
 
                 HorizontalLayout {
-                    padding-left: 26px;
-                    padding-right: 26px;
-                    alignment: space-between;
-                    spacing: 14px;
+                    padding-left: 22px; padding-right: 22px; alignment: space-between; spacing: 12px;
 
-                    // Sub-tabs track
                     Rectangle {
-                        height: 36px;
-                        y: (parent.height - 36px) / 2;
-                        border-radius: 8px;
-                        background: TactusTheme.bg-track;
-                        border-width: 1px;
-                        border-color: TactusTheme.border-default;
-
+                        height: 36px; y: (parent.height - 36px) / 2; border-radius: 8px;
+                        background: TactusTheme.bg-track; border-width: 1px; border-color: TactusTheme.border-default;
                         HorizontalLayout {
-                            padding: 3px;
-                            spacing: 2px;
+                            padding: 3px; spacing: 2px;
                             if root.active-page == 0 : HorizontalLayout {
                                 spacing: 2px;
                                 SubTab { label: "Tessiture"; active: root.sub-tab == 0; clicked => { root.sub-tab = 0; } }
@@ -497,29 +362,14 @@ export component OutilsWindow inherits Window {
                     }
 
                     if root.show-onboarding : Rectangle {
-                        height: 32px;
-                        y: (parent.height - 32px) / 2;
-                        border-radius: 8px;
-                        background: TactusTheme.bg-surface;
-                        border-width: 1px;
-                        border-color: TactusTheme.border-default;
+                        min-width: 0px;
+                        height: 32px; y: (parent.height - 32px) / 2; border-radius: 8px;
+                        background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
                         HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 10px;
-                            spacing: 12px;
+                            padding-left: 12px; padding-right: 10px; spacing: 10px;
+                            Text { horizontal-stretch: 1; text: root.hint-text; font-size: 11px; color: TactusTheme.text-secondary; vertical-alignment: center; overflow: elide; }
                             Text {
-                                text: root.hint-text;
-                                font-size: 11.5px;
-                                color: TactusTheme.text-secondary;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            Text {
-                                text: "Passer l'aide ×";
-                                font-size: 11.5px;
-                                font-weight: 500;
-                                color: TactusTheme.text-muted;
-                                vertical-alignment: center;
+                                text: "Passer l'aide ×"; font-size: 11px; font-weight: 500; color: TactusTheme.text-muted; vertical-alignment: center;
                                 TouchArea { clicked => { root.dismiss-onboarding(); } }
                             }
                         }
@@ -527,123 +377,59 @@ export component OutilsWindow inherits Window {
                 }
             }
 
-            // === PAGE 0: VOIX ===
+            // =========================================================================
+            // PAGE 0 : VOIX (Tessiture | Vocalises | Timbre | Tonalité)
+            // =========================================================================
             if root.active-page == 0 : VerticalLayout {
                 vertical-stretch: 1;
-                padding-left: 22px;
-                padding-right: 22px;
-                padding-top: 12px;
-                padding-bottom: 12px;
+                padding-left: 22px; padding-right: 22px; padding-top: 10px; padding-bottom: 10px;
                 spacing: 10px;
 
                 // Measured tessiture strip
                 Rectangle {
-                    height: 52px;
-                    border-radius: TactusTheme.radius-card;
-                    background: TactusTheme.bg-surface;
-                    border-width: 1px;
-                    border-color: TactusTheme.border-default;
+                    height: 50px; border-radius: TactusTheme.radius-card;
+                    background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
                     HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 16px;
-                        spacing: 14px;
-                        Text { text: "Tessiture :"; font-size: 12px; color: TactusTheme.text-muted; vertical-alignment: center; }
-                        Text { text: root.voix-range-low; font-family: TactusTheme.font-mono; font-size: 12px; color: TactusTheme.text-primary; vertical-alignment: center; }
+                        padding-left: 14px; padding-right: 14px; spacing: 10px;
+                        Text { text: "Tessiture :"; font-size: 11.5px; color: TactusTheme.text-muted; vertical-alignment: center; }
+                        Text { text: root.voix-range-low; font-family: TactusTheme.font-mono; font-size: 12px; font-weight: 600; color: TactusTheme.text-primary; vertical-alignment: center; }
                         Rectangle {
-                            horizontal-stretch: 1;
-                            height: 22px;
-                            y: (parent.height - 22px) / 2;
-                            border-radius: 5px;
-                            background: TactusTheme.bg-track;
+                            horizontal-stretch: 1; height: 22px; y: (parent.height - 22px) / 2;
+                            border-radius: 5px; background: TactusTheme.bg-track;
                             Rectangle {
-                                x: parent.width * 0.12;
-                                width: parent.width * 0.48;
-                                height: 22px;
-                                border-radius: 5px;
-                                background: TactusTheme.bg-nav-active;
-                                border-width: 1px;
-                                border-color: TactusTheme.border-strong;
-                                Text {
-                                    text: root.voix-range-name;
-                                    font-size: 11.5px;
-                                    font-weight: 600;
-                                    color: TactusTheme.text-primary;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
+                                x: parent.width * root.voix-range-start-frac;
+                                width: max(68px, parent.width * root.voix-range-width-frac);
+                                height: 22px; border-radius: 5px;
+                                background: TactusTheme.bg-nav-active; border-width: 1px; border-color: TactusTheme.border-strong;
+                                Text { text: root.voix-range-name; font-size: 11px; font-weight: 600; color: TactusTheme.text-primary; horizontal-alignment: center; vertical-alignment: center; }
                             }
                         }
-                        Text { text: root.voix-range-comfort; font-family: TactusTheme.font-mono; font-size: 11.5px; color: TactusTheme.text-secondary; vertical-alignment: center; }
-                        Text { text: root.voix-range-high; font-family: TactusTheme.font-mono; font-size: 12px; color: TactusTheme.text-primary; vertical-alignment: center; }
+                        Text { text: root.voix-range-high; font-family: TactusTheme.font-mono; font-size: 12px; font-weight: 600; color: TactusTheme.text-primary; vertical-alignment: center; }
+                        Text { text: root.voix-range-comfort + " · " + root.voix-span-text; font-family: TactusTheme.font-mono; font-size: 10.5px; color: TactusTheme.text-secondary; vertical-alignment: center; }
                     }
                 }
 
                 // Optical Dark Bay: Live Pitch Piano-Roll + Note/Cents
                 Rectangle {
-                    vertical-stretch: 1.25;
-                    border-radius: TactusTheme.radius-card;
-                    background: TactusTheme.optical-bg;
-                    border-width: 1px;
-                    border-color: TactusTheme.optical-divider;
-                    clip: true;
-
+                    vertical-stretch: 1.25; border-radius: TactusTheme.radius-card;
+                    background: TactusTheme.optical-bg; border-width: 1px; border-color: TactusTheme.optical-divider; clip: true;
                     HorizontalLayout {
-                        Image {
-                            horizontal-stretch: 1;
-                            source: root.voix-canvas;
-                            image-fit: fill;
-                        }
+                        Image { horizontal-stretch: 1; source: root.voix-canvas; image-fit: fill; }
+                        Rectangle { width: 1px; background: TactusTheme.optical-divider; }
                         Rectangle {
-                            width: 1px;
-                            background: TactusTheme.optical-divider;
-                        }
-                        Rectangle {
-                            width: 240px;
-                            background: TactusTheme.optical-bg-alt;
+                            width: 228px; background: TactusTheme.optical-bg-alt;
                             VerticalLayout {
-                                alignment: center;
-                                padding: 20px;
-                                spacing: 10px;
+                                alignment: center; padding: 16px; spacing: 8px;
+                                Text { text: root.voix-note; font-family: TactusTheme.font-mono; font-size: 48px; font-weight: 600; color: TactusTheme.optical-text; horizontal-alignment: center; }
+                                Text { text: root.voix-cents; font-family: TactusTheme.font-mono; font-size: 15px; font-weight: 600; color: root.voix-in-tune ? #4fb380 : TactusTheme.accent; horizontal-alignment: center; }
+                                Rectangle { height: 1px; background: TactusTheme.optical-divider; }
                                 Text {
-                                    text: root.voix-note;
-                                    font-family: TactusTheme.font-mono;
-                                    font-size: 52px;
-                                    font-weight: 600;
-                                    color: TactusTheme.optical-text;
-                                    horizontal-alignment: center;
-                                }
-                                Text {
-                                    text: root.voix-cents;
-                                    font-family: TactusTheme.font-mono;
-                                    font-size: 16px;
-                                    font-weight: 600;
-                                    color: root.voix-in-tune ? #4fb380 : TactusTheme.accent;
-                                    horizontal-alignment: center;
+                                    text: root.vocalise-playing ? ("Cible : " + root.vocalise-target-note) : ("Source : " + (root.loopback-mode ? "boucle interne" : "micro"));
+                                    font-family: TactusTheme.font-mono; font-size: 10.5px; color: TactusTheme.optical-muted; horizontal-alignment: center;
                                 }
                                 Rectangle {
-                                    height: 1px;
-                                    background: TactusTheme.optical-divider;
-                                }
-                                Text {
-                                    text: root.vocalise-playing ? "Vocalise en cours" : "Source : " + (root.loopback-mode ? "boucle interne" : "micro");
-                                    font-family: TactusTheme.font-mono;
-                                    font-size: 10.5px;
-                                    color: TactusTheme.optical-muted;
-                                    horizontal-alignment: center;
-                                }
-                                Rectangle {
-                                    height: 26px;
-                                    border-radius: 5px;
-                                    border-width: 1px;
-                                    border-color: #35322d;
-                                    background: #1d1c19;
-                                    Text {
-                                        text: root.loopback-mode ? "Basculer micro" : "Basculer interne";
-                                        font-size: 11px;
-                                        color: TactusTheme.optical-text;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
+                                    height: 26px; border-radius: 5px; border-width: 1px; border-color: #35322d; background: #1d1c19;
+                                    Text { text: root.loopback-mode ? "Basculer micro" : "Basculer interne"; font-size: 11px; color: TactusTheme.optical-text; horizontal-alignment: center; vertical-alignment: center; }
                                     TouchArea { clicked => { root.toggle-loopback(); } }
                                 }
                             }
@@ -651,278 +437,297 @@ export component OutilsWindow inherits Window {
                     }
                 }
 
-                // Bottom 2 cards: Vocalises + Guided Listening Piano (2+3 exact) OR Timbre/Key Finder
-                if root.sub-tab < 2 : HorizontalLayout {
-                    height: 202px;
-                    spacing: 12px;
-
+                // Voix sub-tab 0: Tessiture (capture low/high + guided piano)
+                if root.sub-tab == 0 : HorizontalLayout {
+                    height: 210px; spacing: 12px;
                     Rectangle {
-                        horizontal-stretch: 1;
-                        border-radius: TactusTheme.radius-card;
-                        background: TactusTheme.bg-surface;
-                        border-width: 1px;
-                        border-color: TactusTheme.border-default;
+                        horizontal-stretch: 1; border-radius: TactusTheme.radius-card;
+                        background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
                         VerticalLayout {
-                            padding: 13px;
-                            spacing: 5px;
-                            Text { text: "Programme de vocalises"; font-size: 13px; font-weight: 600; color: TactusTheme.text-primary; }
-                            for v[idx] in [
-                                "Sirène ascendante · verrouillée sur ta tessiture",
-                                "Gamme sur « ou » · verrouillée sur ta tessiture",
-                                "Arpège majeur · verrouillé sur ta tessiture",
-                                "Trille de lèvres · verrouillé sur ta tessiture",
-                            ] : Rectangle {
-                                height: 26px;
-                                border-radius: 5px;
-                                background: root.vocalise-idx == idx ? TactusTheme.accent-tint : transparent;
-                                Text {
-                                    x: 10px;
-                                    text: v;
-                                    font-size: 11.5px;
-                                    font-weight: root.vocalise-idx == idx ? 600 : 400;
-                                    color: root.vocalise-idx == idx ? TactusTheme.accent : TactusTheme.text-secondary;
-                                    vertical-alignment: center;
-                                }
-                                TouchArea { clicked => { root.vocalise-idx = idx; } }
+                            padding: 14px; spacing: 8px;
+                            HorizontalLayout {
+                                Text { text: "Mesure guidée de tessiture"; font-size: 13px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; }
+                                Text { text: root.voix-range-name; font-family: TactusTheme.font-mono; font-size: 11px; font-weight: 600; color: TactusTheme.accent; vertical-alignment: center; }
+                            }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                MetricCard { horizontal-stretch: 1; label: "Note la plus grave"; value: root.voix-range-low; }
+                                MetricCard { horizontal-stretch: 1; label: "Note la plus aiguë"; value: root.voix-range-high; }
+                                MetricCard { horizontal-stretch: 1; label: "Étendue"; value: root.voix-span-text; }
+                            }
+                            Text {
+                                text: "Chante ou joue la note limite puis clique Capturer. La zone de confort et les 8 vocalises s'ajustent automatiquement.";
+                                font-size: 11px; color: TactusTheme.text-muted; wrap: word-wrap;
                             }
                             Rectangle { vertical-stretch: 1; }
                             HorizontalLayout {
-                                spacing: 8px;
-                                alignment: start;
-                                ActionBtn {
-                                    label: root.vocalise-playing ? "Arrêter" : "Lancer";
-                                    primary: true;
-                                    clicked => { root.toggle-vocalise(); }
-                                }
-                                ActionBtn {
-                                    label: "Suivante";
-                                    clicked => { root.next-vocalise(); }
-                                }
+                                spacing: 8px; alignment: start;
+                                ActionBtn { label: "Capturer grave"; primary: true; clicked => { root.capture-tessiture(0); } }
+                                ActionBtn { label: "Capturer aigu"; primary: true; clicked => { root.capture-tessiture(1); } }
+                                ActionBtn { label: "Réinitialiser"; clicked => { root.capture-tessiture(2); } }
                             }
                         }
                     }
-
                     Rectangle {
-                        horizontal-stretch: 1;
-                        border-radius: TactusTheme.radius-card;
-                        background: TactusTheme.bg-surface;
-                        border-width: 1px;
-                        border-color: TactusTheme.border-default;
+                        horizontal-stretch: 1; border-radius: TactusTheme.radius-card;
+                        background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
                         VerticalLayout {
-                            padding: 13px;
-                            spacing: 8px;
+                            padding: 14px; spacing: 8px;
                             HorizontalLayout {
                                 Text { text: "Écoute guidée"; font-size: 13px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; }
-                                Text { text: "Clique une touche (2+3)"; font-family: TactusTheme.font-mono; font-size: 10px; color: TactusTheme.text-muted; vertical-alignment: center; }
+                                Text { text: "Clavier exact 2+3"; font-family: TactusTheme.font-mono; font-size: 10px; color: TactusTheme.text-muted; vertical-alignment: center; }
                             }
                             Rectangle {
-                                height: 102px;
-                                Image {
-                                    width: parent.width;
-                                    height: parent.height;
-                                    source: root.voix-piano;
-                                    image-fit: fill;
-                                }
-                                TouchArea {
-                                    clicked => {
-                                        root.piano-clicked(self.mouse-x / max(1px, self.width), self.mouse-y / max(1px, self.height));
-                                    }
-                                }
+                                height: 106px;
+                                Image { width: parent.width; height: parent.height; source: root.voix-piano; image-fit: fill; }
+                                TouchArea { clicked => { root.piano-clicked(self.mouse-x / max(1px, self.width), self.mouse-y / max(1px, self.height)); } }
                             }
                             HorizontalLayout {
-                                spacing: 8px;
-                                alignment: start;
-                                ActionBtn {
-                                    label: "▶ La3";
-                                    clicked => { root.audition-note(57); }
-                                }
-                                ActionBtn {
-                                    label: "Do4";
-                                    clicked => { root.audition-note(60); }
-                                }
-                                Text {
-                                    text: root.timbre-summary;
-                                    font-size: 10.5px;
-                                    color: TactusTheme.text-muted;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
+                                spacing: 8px; alignment: start;
+                                ActionBtn { label: "Grave"; compact: true; clicked => { root.audition-note(48); } }
+                                ActionBtn { label: "▶ La3"; compact: true; clicked => { root.audition-note(57); } }
+                                ActionBtn { label: "Do4"; compact: true; clicked => { root.audition-note(60); } }
+                                ActionBtn { label: "Aigu"; compact: true; clicked => { root.audition-note(65); } }
                             }
                         }
                     }
                 }
 
-                if root.sub-tab >= 2 : HorizontalLayout {
-                    height: 202px;
-                    spacing: 12px;
-
-                    Rectangle {
-                        horizontal-stretch: 1;
-                        border-radius: TactusTheme.radius-card;
-                        background: TactusTheme.bg-surface;
-                        border-width: 1px;
-                        border-color: TactusTheme.border-default;
+                // Voix sub-tab 1: 8 Vocalises + tempo / transpose / loop / progress
+                if root.sub-tab == 1 : Rectangle {
+                    height: 210px; border-radius: TactusTheme.radius-card;
+                    background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
+                    VerticalLayout {
+                        padding: 14px; spacing: 8px;
+                        HorizontalLayout {
+                            Text { text: "Programme complet de vocalises (8 exercices verrouillés sur ta tessiture)"; font-size: 13px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; }
+                            Text { text: "Cible : " + root.vocalise-target-note; font-family: TactusTheme.font-mono; font-size: 11px; color: TactusTheme.accent; vertical-alignment: center; }
+                        }
                         VerticalLayout {
-                            padding: 16px;
-                            spacing: 10px;
-                            Text { text: "Timbre, vibrato et stabilité"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; }
+                            spacing: 6px;
                             HorizontalLayout {
-                                spacing: 12px;
-                                Rectangle {
-                                    horizontal-stretch: 1; height: 76px; border-radius: 8px; background: TactusTheme.bg-surface-subtle; border-width: 1px; border-color: TactusTheme.border-default;
+                                spacing: 8px;
+                                for v0[i] in [
+                                    { k: 0, t: "1. Sirène ascendante", d: "Glissando fluide 1→8→1" },
+                                    { k: 1, t: "2. Gamme majeure (« ou »)", d: "Degrés 1-2-3-4-5-4-3-2-1" },
+                                    { k: 2, t: "3. Arpège majeur", d: "Degrés 1-3-5-8-5-3-1" },
+                                    { k: 3, t: "4. Trille de lèvres", d: "Souffle régulier autour de la quinte" },
+                                ] : Rectangle {
+                                    horizontal-stretch: 1; height: 46px; border-radius: 7px;
+                                    background: root.vocalise-idx == v0.k ? TactusTheme.accent-tint : TactusTheme.bg-surface-subtle;
+                                    border-width: root.vocalise-idx == v0.k ? 1.5px : 1px;
+                                    border-color: root.vocalise-idx == v0.k ? TactusTheme.accent : TactusTheme.border-default;
                                     VerticalLayout {
-                                        padding: 10px; alignment: center; spacing: 3px;
-                                        Text { text: "Fréquence vibrato"; font-size: 11px; color: TactusTheme.text-muted; }
-                                        Text { text: root.vibrato-rate-text; font-family: TactusTheme.font-mono; font-size: 20px; font-weight: 600; color: TactusTheme.text-primary; }
+                                        padding-left: 10px; padding-right: 8px; alignment: center; spacing: 2px;
+                                        Text { text: v0.t; font-size: 11.5px; font-weight: 600; color: root.vocalise-idx == v0.k ? TactusTheme.accent : TactusTheme.text-primary; overflow: elide; }
+                                        Text { text: v0.d; font-size: 10px; color: TactusTheme.text-muted; overflow: elide; }
                                     }
-                                }
-                                Rectangle {
-                                    horizontal-stretch: 1; height: 76px; border-radius: 8px; background: TactusTheme.bg-surface-subtle; border-width: 1px; border-color: TactusTheme.border-default;
-                                    VerticalLayout {
-                                        padding: 10px; alignment: center; spacing: 3px;
-                                        Text { text: "Amplitude vibrato"; font-size: 11px; color: TactusTheme.text-muted; }
-                                        Text { text: root.vibrato-depth-text; font-family: TactusTheme.font-mono; font-size: 20px; font-weight: 600; color: TactusTheme.text-primary; }
-                                    }
-                                }
-                                Rectangle {
-                                    horizontal-stretch: 1; height: 76px; border-radius: 8px; background: TactusTheme.bg-surface-subtle; border-width: 1px; border-color: TactusTheme.border-default;
-                                    VerticalLayout {
-                                        padding: 10px; alignment: center; spacing: 3px;
-                                        Text { text: "Stabilité (±15 c)"; font-size: 11px; color: TactusTheme.text-muted; }
-                                        Text { text: root.voice-stability-text; font-family: TactusTheme.font-mono; font-size: 20px; font-weight: 600; color: TactusTheme.status-ok; }
-                                    }
+                                    TouchArea { clicked => { root.vocalise-idx = v0.k; } }
                                 }
                             }
-                            Text { text: "Mesure calculée en temps réel sur l'historique YIN (zéro analogie : fréquence en Hz et écart en cents)."; font-size: 11px; color: TactusTheme.text-muted; wrap: word-wrap; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                for v1[i] in [
+                                    { k: 4, t: "5. Tierces brisées", d: "Agilité 1-3-2-4-3-5-4-6" },
+                                    { k: 5, t: "6. Quinte tenue + staccato", d: "Attaque nette sur 5-5-5-3-1" },
+                                    { k: 6, t: "7. Octave et neuvième", d: "Ouverture aigu 1-5-8-9-8-5-1" },
+                                    { k: 7, t: "8. Chromatique lent", d: "Justesse par demi-ton 0→7→0" },
+                                ] : Rectangle {
+                                    horizontal-stretch: 1; height: 46px; border-radius: 7px;
+                                    background: root.vocalise-idx == v1.k ? TactusTheme.accent-tint : TactusTheme.bg-surface-subtle;
+                                    border-width: root.vocalise-idx == v1.k ? 1.5px : 1px;
+                                    border-color: root.vocalise-idx == v1.k ? TactusTheme.accent : TactusTheme.border-default;
+                                    VerticalLayout {
+                                        padding-left: 10px; padding-right: 8px; alignment: center; spacing: 2px;
+                                        Text { text: v1.t; font-size: 11.5px; font-weight: 600; color: root.vocalise-idx == v1.k ? TactusTheme.accent : TactusTheme.text-primary; overflow: elide; }
+                                        Text { text: v1.d; font-size: 10px; color: TactusTheme.text-muted; overflow: elide; }
+                                    }
+                                    TouchArea { clicked => { root.vocalise-idx = v1.k; } }
+                                }
+                            }
+                        }
+                        // Progress track
+                        Rectangle {
+                            height: 6px; border-radius: 3px; background: TactusTheme.bg-track;
+                            Rectangle { x: 0px; width: parent.width * clamp(root.vocalise-progress, 0.0, 1.0); height: 6px; border-radius: 3px; background: TactusTheme.accent; }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            ActionBtn { label: root.vocalise-playing ? "Arrêter" : "Lancer"; primary: true; clicked => { root.toggle-vocalise(); } }
+                            ActionBtn { label: "Suivante"; clicked => { root.next-vocalise(); } }
+                            Chip { label: root.vocalise-loop ? "Boucle : ON" : "Boucle : OFF"; active: root.vocalise-loop; accent-style: true; clicked => { root.vocalise-loop = !root.vocalise-loop; root.vocalise-options-changed(); } }
+                            Rectangle { width: 8px; }
+                            Text { text: "Tempo"; font-size: 11px; color: TactusTheme.text-muted; vertical-alignment: center; }
+                            TactusSlider {
+                                width: 120px; y: 5px; minimum: 60; maximum: 140; value <=> root.vocalise-tempo;
+                                changed(_) => { root.vocalise-options-changed(); }
+                            }
+                            Text { text: Math.round(root.vocalise-tempo) + " BPM"; font-family: TactusTheme.font-mono; font-size: 11px; color: TactusTheme.text-primary; width: 56px; vertical-alignment: center; }
+                            Rectangle { horizontal-stretch: 1; }
+                            Text { text: "Décalage"; font-size: 11px; color: TactusTheme.text-muted; vertical-alignment: center; }
+                            Chip { label: "−"; clicked => { root.vocalise-shift = max(-6, root.vocalise-shift - 1); root.vocalise-options-changed(); } }
+                            Text { text: root.vocalise-shift + " st"; font-family: TactusTheme.font-mono; font-size: 11px; color: TactusTheme.text-primary; width: 34px; horizontal-alignment: center; vertical-alignment: center; }
+                            Chip { label: "+"; clicked => { root.vocalise-shift = min(6, root.vocalise-shift + 1); root.vocalise-options-changed(); } }
                         }
                     }
+                }
 
-                    Rectangle {
-                        horizontal-stretch: 1;
-                        border-radius: TactusTheme.radius-card;
-                        background: TactusTheme.bg-surface;
-                        border-width: 1px;
-                        border-color: TactusTheme.border-default;
-                        VerticalLayout {
-                            padding: 16px;
+                // Voix sub-tab 2: Timbre & real spectral metrics
+                if root.sub-tab == 2 : Rectangle {
+                    height: 210px; border-radius: TactusTheme.radius-card;
+                    background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
+                    VerticalLayout {
+                        padding: 16px; spacing: 10px;
+                        HorizontalLayout {
+                            Text { text: "Analyse acoustique du timbre en temps réel"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; }
+                            Text { text: "Niveau RMS : " + root.timbre-rms-text; font-family: TactusTheme.font-mono; font-size: 11px; color: TactusTheme.text-muted; vertical-alignment: center; }
+                        }
+                        HorizontalLayout {
                             spacing: 10px;
+                            MetricCard { horizontal-stretch: 1; label: "Centroïde spectral"; value: root.timbre-centroid-text; }
+                            MetricCard { horizontal-stretch: 1; label: "Rapport HNR"; value: root.timbre-hnr-text; }
+                            MetricCard { horizontal-stretch: 1; label: "Présence (2–4 kHz)"; value: root.timbre-presence-text; }
+                            MetricCard { horizontal-stretch: 1; label: "Vibrato (fréq. / ampl.)"; value: root.vibrato-rate-text; unit: root.vibrato-depth-text; }
+                            MetricCard { horizontal-stretch: 1; label: "Stabilité (±15 c)"; value: root.voice-stability-text; value-color: TactusTheme.status-ok; }
+                        }
+                        Rectangle {
+                            border-radius: 7px; background: TactusTheme.bg-surface-subtle; border-width: 1px; border-color: TactusTheme.border-default;
+                            VerticalLayout {
+                                padding: 10px; spacing: 3px;
+                                Text { text: "Centroïde spectral (Hz) : centre de gravité fréquentiel (FFT Hann 1024 pts). Plus il est élevé, plus l'énergie harmonique monte vers les aigus."; font-size: 11px; color: TactusTheme.text-secondary; wrap: word-wrap; }
+                                Text { text: "HNR (Harmonics-to-Noise Ratio, dB) : ratio entre l'énergie périodique et le bruit de souffle. Présence 2–4 kHz : énergie relative de la zone d'intelligibilité par rapport à 100–800 Hz."; font-size: 11px; color: TactusTheme.text-secondary; wrap: word-wrap; }
+                            }
+                        }
+                    }
+                }
+
+                // Voix sub-tab 3: Key Finder + Tessiture Adapter
+                if root.sub-tab == 3 : HorizontalLayout {
+                    height: 210px; spacing: 12px;
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: TactusTheme.radius-card;
+                        background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
+                        VerticalLayout {
+                            padding: 15px; spacing: 10px;
                             Text { text: "Trouveur de tonalité (Key Finder)"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; }
                             Rectangle {
-                                height: 64px; border-radius: 8px; background: TactusTheme.accent-tint; border-width: 1px; border-color: TactusTheme.accent;
+                                height: 68px; border-radius: 8px; background: TactusTheme.accent-tint; border-width: 1px; border-color: TactusTheme.accent;
                                 HorizontalLayout {
                                     padding: 12px; alignment: space-between;
                                     VerticalLayout {
-                                        alignment: center;
-                                        Text { text: "Tonalité estimée (voix)"; font-size: 11px; color: TactusTheme.text-secondary; }
+                                        alignment: center; spacing: 2px;
+                                        Text { text: "Tonalité estimée (voix en direct)"; font-size: 11px; color: TactusTheme.text-secondary; }
                                         Text { text: root.voice-key-text; font-size: 20px; font-weight: 600; color: TactusTheme.accent; }
                                     }
-                                    Text { text: root.analyzed-file-key; font-family: TactusTheme.font-mono; font-size: 11px; color: TactusTheme.text-secondary; vertical-alignment: center; }
+                                    Text { text: root.analyzed-file-key; font-family: TactusTheme.font-mono; font-size: 11px; color: TactusTheme.text-primary; vertical-alignment: center; }
+                                }
+                            }
+                            Text { text: "Analyse par histogramme des classes de hauteur (live) et FFT chroma hors ligne pour un fichier WAV / MP3 / FLAC."; font-size: 11px; color: TactusTheme.text-muted; wrap: word-wrap; }
+                            Rectangle { vertical-stretch: 1; }
+                            HorizontalLayout {
+                                spacing: 8px; alignment: start;
+                                ActionBtn { label: "Analyser un fichier audio…"; primary: true; clicked => { root.analyze-key-file(); } }
+                                ActionBtn { label: "▶ Tonique"; clicked => { root.audition-note(48 + root.adapt-song-key); } }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: TactusTheme.radius-card;
+                        background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
+                        VerticalLayout {
+                            padding: 15px; spacing: 8px;
+                            Text { text: "Adaptateur de tonalité pour ta tessiture"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; }
+                            Text { text: "Tonalité originale du morceau :"; font-size: 11px; color: TactusTheme.text-muted; }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                for kn[idx] in ["Do", "Do#", "Ré", "Mib", "Mi", "Fa"] : Chip {
+                                    horizontal-stretch: 1; label: kn; active: root.adapt-song-key == idx;
+                                    clicked => { root.select-adapt-key(idx); }
                                 }
                             }
                             HorizontalLayout {
-                                spacing: 10px;
-                                alignment: start;
-                                ActionBtn { label: "Analyser un fichier audio…"; primary: true; clicked => { root.analyze-key-file(); } }
-                                Text { text: "Analyse FFT chroma hors ligne"; font-size: 11px; color: TactusTheme.text-muted; vertical-alignment: center; }
+                                spacing: 4px;
+                                for kn[idx] in ["Fa#", "Sol", "Lab", "La", "Sib", "Si"] : Chip {
+                                    horizontal-stretch: 1; label: kn; active: root.adapt-song-key == (idx + 6);
+                                    clicked => { root.select-adapt-key(idx + 6); }
+                                }
+                            }
+                            Rectangle {
+                                height: 50px; border-radius: 8px; background: TactusTheme.status-ok-bg; border-width: 1px; border-color: TactusTheme.status-ok-border;
+                                Text { x: 12px; text: root.adapt-result-text; font-family: TactusTheme.font-mono; font-size: 12px; font-weight: 600; color: TactusTheme.status-ok; vertical-alignment: center; }
                             }
                         }
                     }
                 }
             }
 
-            // === PAGE 1: SÉPARATION ET PARTITIONS ===
+            // =========================================================================
+            // PAGE 1 : SÉPARATION ET PARTITIONS (Stems | Accords | Partitions | Cache)
+            // =========================================================================
             if root.active-page == 1 : VerticalLayout {
                 vertical-stretch: 1;
-                padding-left: 22px;
-                padding-right: 22px;
-                padding-top: 12px;
-                padding-bottom: 12px;
+                padding-left: 22px; padding-right: 22px; padding-top: 10px; padding-bottom: 10px;
                 spacing: 10px;
 
-                // File header bar
-                Rectangle {
-                    height: 54px;
-                    border-radius: TactusTheme.radius-card;
-                    background: TactusTheme.bg-surface;
-                    border-width: 1px;
-                    border-color: TactusTheme.border-default;
+                // File header bar (shown on Stems, Partitions, Cache)
+                if root.sub-tab != 1 : Rectangle {
+                    height: 52px; border-radius: TactusTheme.radius-card;
+                    background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
                     HorizontalLayout {
-                        padding-left: 14px;
-                        padding-right: 14px;
-                        spacing: 12px;
+                        padding-left: 14px; padding-right: 14px; spacing: 10px;
                         VerticalLayout {
                             alignment: center;
                             Text { text: root.sep-file-title; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; }
                             Text { text: root.sep-file-meta; font-family: TactusTheme.font-mono; font-size: 11px; color: TactusTheme.text-muted; }
                         }
                         Rectangle {
-                            height: 24px;
-                            y: (parent.height - 24px) / 2;
-                            border-radius: 12px;
-                            background: TactusTheme.status-ok-bg;
-                            border-width: 1px;
-                            border-color: TactusTheme.status-ok-border;
+                            height: 24px; y: (parent.height - 24px) / 2; border-radius: 12px;
+                            background: TactusTheme.status-ok-bg; border-width: 1px; border-color: TactusTheme.status-ok-border;
                             HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 10px;
+                                padding-left: 10px; padding-right: 10px;
                                 Text { text: "● " + root.sep-badge; font-size: 11px; color: TactusTheme.status-ok; vertical-alignment: center; }
                             }
                         }
                         Rectangle { horizontal-stretch: 1; }
                         ActionBtn { label: "Importer…"; clicked => { root.import-audio(); } }
+                        ActionBtn { label: "Mix WAV24"; clicked => { root.export-mix-wav24(); } }
                         ActionBtn { label: "Exporter MIDI / MusicXML"; primary: true; clicked => { root.export-midi-xml(); } }
                     }
                 }
 
-                // Optical Dark Bay: 4 synchronized stems
-                Rectangle {
-                    vertical-stretch: 1.2;
-                    border-radius: TactusTheme.radius-card;
-                    background: TactusTheme.optical-bg;
-                    border-width: 1px;
-                    border-color: TactusTheme.optical-divider;
-                    clip: true;
-
+                // Optical 4-stems bay (shown on Pistes & Cache disque)
+                if root.sub-tab == 0 || root.sub-tab == 3 : Rectangle {
+                    vertical-stretch: 1.2; border-radius: TactusTheme.radius-card;
+                    background: TactusTheme.optical-bg; border-width: 1px; border-color: TactusTheme.optical-divider; clip: true;
                     VerticalLayout {
                         HorizontalLayout {
                             vertical-stretch: 1;
-                            // Left track headers
                             Rectangle {
-                                width: 196px;
-                                background: #171614;
+                                width: 196px; background: #171614;
                                 VerticalLayout {
                                     Rectangle {
-                                        height: 26px;
-                                        background: #191816;
+                                        height: 26px; background: #191816;
                                         Text { x: 12px; text: "PISTES"; font-family: TactusTheme.font-mono; font-size: 10px; color: #8e887e; vertical-alignment: center; }
                                         Text { x: 138px; text: "MIX"; font-family: TactusTheme.font-mono; font-size: 10px; color: #8e887e; vertical-alignment: center; }
                                     }
                                     for sr[idx] in root.stems-rows : Rectangle {
                                         vertical-stretch: 1;
-                                        border-width: 0px;
                                         Rectangle { y: 0px; height: 1px; background: #262421; }
                                         VerticalLayout {
-                                            padding-left: 12px;
-                                            padding-right: 10px;
-                                            alignment: center;
-                                            spacing: 5px;
+                                            padding-left: 12px; padding-right: 10px; alignment: center; spacing: 5px;
                                             HorizontalLayout {
                                                 spacing: 7px;
                                                 Rectangle { width: 8px; height: 8px; y: 5px; border-radius: 2px; background: sr.swatch; }
                                                 Text { text: sr.name; font-size: 12px; color: #eae6de; horizontal-stretch: 1; vertical-alignment: center; }
                                                 Rectangle {
                                                     width: 21px; height: 19px; border-radius: 4px;
-                                                    background: sr.solo ? #3b2f1c : #22201d;
-                                                    border-width: 1px;
-                                                    border-color: sr.solo ? #d4882a : #35322d;
+                                                    background: sr.solo ? #3b2f1c : #22201d; border-width: 1px; border-color: sr.solo ? #d4882a : #35322d;
                                                     Text { text: "S"; font-size: 10px; font-weight: 600; color: sr.solo ? #e8a64b : #9a948b; horizontal-alignment: center; vertical-alignment: center; }
                                                     TouchArea { clicked => { root.stem-solo(idx); } }
                                                 }
                                                 Rectangle {
                                                     width: 21px; height: 19px; border-radius: 4px;
-                                                    background: sr.mute ? #3a2018 : #22201d;
-                                                    border-width: 1px;
-                                                    border-color: sr.mute ? TactusTheme.accent : #35322d;
+                                                    background: sr.mute ? #3a2018 : #22201d; border-width: 1px; border-color: sr.mute ? TactusTheme.accent : #35322d;
                                                     Text { text: "M"; font-size: 10px; font-weight: 600; color: sr.mute ? #f4f1ea : #9a948b; horizontal-alignment: center; vertical-alignment: center; }
                                                     TouchArea { clicked => { root.stem-mute(idx); } }
                                                 }
@@ -930,14 +735,8 @@ export component OutilsWindow inherits Window {
                                             HorizontalLayout {
                                                 spacing: 6px;
                                                 TactusSlider {
-                                                    horizontal-stretch: 1;
-                                                    minimum: 0.0;
-                                                    maximum: 1.25;
-                                                    value: sr.level;
-                                                    fill-color: sr.swatch;
-                                                    track-color: #2c2925;
-                                                    thumb-color: #eae6de;
-                                                    thumb-border: #141312;
+                                                    horizontal-stretch: 1; minimum: 0.0; maximum: 1.25; value: sr.level;
+                                                    fill-color: sr.swatch; track-color: #2c2925; thumb-color: #eae6de; thumb-border: #141312;
                                                     changed(v) => { root.stem-level(idx, v); }
                                                 }
                                                 Text { text: sr.db-text; font-family: TactusTheme.font-mono; font-size: 9.5px; color: #8e887e; width: 48px; horizontal-alignment: right; vertical-alignment: center; }
@@ -949,34 +748,18 @@ export component OutilsWindow inherits Window {
                             Rectangle { width: 1px; background: TactusTheme.optical-divider; }
                             Rectangle {
                                 horizontal-stretch: 1;
-                                Image {
-                                    width: parent.width;
-                                    height: parent.height;
-                                    source: root.stems-canvas;
-                                    image-fit: fill;
-                                }
+                                Image { width: parent.width; height: parent.height; source: root.stems-canvas; image-fit: fill; }
                                 TouchArea {
-                                    clicked => {
-                                        root.seek-stems(self.mouse-x / max(1px, self.width));
-                                    }
-                                    moved => {
-                                        if (self.pressed) {
-                                            root.seek-stems(self.mouse-x / max(1px, self.width));
-                                        }
-                                    }
+                                    clicked => { root.seek-stems(self.mouse-x / max(1px, self.width)); }
+                                    moved => { if (self.pressed) { root.seek-stems(self.mouse-x / max(1px, self.width)); } }
                                 }
                             }
                         }
-
-                        // Transport footer inside optical bay
                         Rectangle {
-                            height: 38px;
-                            background: TactusTheme.optical-bar;
+                            height: 38px; background: TactusTheme.optical-bar;
                             Rectangle { y: 0px; height: 1px; background: TactusTheme.optical-divider; }
                             HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-                                spacing: 10px;
+                                padding-left: 14px; padding-right: 14px; spacing: 10px;
                                 Rectangle {
                                     width: 82px; height: 26px; y: (parent.height - 26px) / 2; border-radius: 5px;
                                     background: root.sep-playing ? TactusTheme.accent : #262420;
@@ -986,8 +769,7 @@ export component OutilsWindow inherits Window {
                                 }
                                 Rectangle {
                                     width: 64px; height: 26px; y: (parent.height - 26px) / 2; border-radius: 5px;
-                                    background: root.sep-loop ? #2a2722 : #1c1b18;
-                                    border-width: 1px; border-color: root.sep-loop ? #6d665b : #2f2c28;
+                                    background: root.sep-loop ? #2a2722 : #1c1b18; border-width: 1px; border-color: root.sep-loop ? #6d665b : #2f2c28;
                                     Text { text: "Boucle"; font-size: 11px; color: root.sep-loop ? #f4f1ea : #8e887e; horizontal-alignment: center; vertical-alignment: center; }
                                     TouchArea { clicked => { root.toggle-stems-loop(); } }
                                 }
@@ -999,53 +781,34 @@ export component OutilsWindow inherits Window {
                     }
                 }
 
-                // Bottom 2 cards: 2x4 Chord Grid + Guitar/Piano Voicing OR Disk Cache Manager
-                if root.sub-tab < 3 : HorizontalLayout {
-                    height: 196px;
-                    spacing: 12px;
-
+                // Séparation sub-tab 0: 2x4 chord grid + Guitar/Piano voicings
+                if root.sub-tab == 0 : HorizontalLayout {
+                    height: 196px; spacing: 12px;
                     Rectangle {
-                        horizontal-stretch: 1;
-                        border-radius: TactusTheme.radius-card;
-                        background: TactusTheme.bg-surface;
-                        border-width: 1px;
-                        border-color: TactusTheme.border-default;
+                        horizontal-stretch: 1; border-radius: TactusTheme.radius-card;
+                        background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
                         VerticalLayout {
-                            padding: 14px;
-                            spacing: 10px;
+                            padding: 14px; spacing: 8px;
                             HorizontalLayout {
                                 Text { text: "Grille harmonique"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; }
                                 Text { text: "Original : " + root.sep-key-orig; font-size: 11.5px; color: TactusTheme.text-muted; vertical-alignment: center; }
-                                Rectangle { width: 10px; }
-                                Rectangle {
-                                    width: 24px; height: 22px; border-radius: 5px; border-width: 1px; border-color: TactusTheme.border-default;
-                                    Text { text: "−"; horizontal-alignment: center; vertical-alignment: center; color: TactusTheme.text-primary; }
-                                    TouchArea { clicked => { root.change-sep-transpose(-1); } }
-                                }
+                                Rectangle { width: 8px; }
+                                Chip { label: "−"; clicked => { root.change-sep-transpose(-1); } }
                                 Text { text: " " + root.sep-transpose + " st "; font-family: TactusTheme.font-mono; font-size: 11px; color: TactusTheme.text-primary; vertical-alignment: center; }
-                                Rectangle {
-                                    width: 24px; height: 22px; border-radius: 5px; border-width: 1px; border-color: TactusTheme.border-default;
-                                    Text { text: "+"; horizontal-alignment: center; vertical-alignment: center; color: TactusTheme.text-primary; }
-                                    TouchArea { clicked => { root.change-sep-transpose(1); } }
-                                }
+                                Chip { label: "+"; clicked => { root.change-sep-transpose(1); } }
                             }
-                            // 2 rows x 4 cols
                             VerticalLayout {
-                                spacing: 8px;
-                                vertical-stretch: 1;
+                                spacing: 8px; vertical-stretch: 1;
                                 for row_idx in [0, 1] : HorizontalLayout {
-                                    spacing: 8px;
-                                    vertical-stretch: 1;
+                                    spacing: 8px; vertical-stretch: 1;
                                     for col_idx in [0, 1, 2, 3] : Rectangle {
                                         property <int> ci: row_idx * 4 + col_idx;
-                                        horizontal-stretch: 1;
-                                        border-radius: 7px;
+                                        horizontal-stretch: 1; border-radius: 7px;
                                         background: root.chord-cells[ci].active ? TactusTheme.accent-tint : TactusTheme.bg-surface-subtle;
                                         border-width: root.chord-cells[ci].active ? 1.5px : 1px;
                                         border-color: root.chord-cells[ci].active ? TactusTheme.accent : TactusTheme.border-default;
                                         VerticalLayout {
-                                            padding: 8px;
-                                            alignment: space-between;
+                                            padding: 8px; alignment: space-between;
                                             Text { text: root.chord-cells[ci].bar; font-family: TactusTheme.font-mono; font-size: 10px; color: root.chord-cells[ci].active ? TactusTheme.accent : TactusTheme.text-muted; }
                                             Text { text: root.chord-cells[ci].symbol; font-size: 18px; font-weight: 600; color: root.chord-cells[ci].active ? TactusTheme.accent : TactusTheme.text-primary; }
                                             Text { text: root.chord-cells[ci].degree; font-family: TactusTheme.font-mono; font-size: 10px; color: TactusTheme.text-muted; }
@@ -1056,35 +819,25 @@ export component OutilsWindow inherits Window {
                             }
                         }
                     }
-
                     Rectangle {
-                        horizontal-stretch: 1;
-                        border-radius: TactusTheme.radius-card;
-                        background: TactusTheme.bg-surface;
-                        border-width: 1px;
-                        border-color: TactusTheme.border-default;
+                        horizontal-stretch: 1; border-radius: TactusTheme.radius-card;
+                        background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
                         VerticalLayout {
-                            padding: 14px;
-                            spacing: 8px;
+                            padding: 14px; spacing: 8px;
                             HorizontalLayout {
                                 Text { text: "Position actuelle — " + root.sep-active-chord; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; }
                                 Text { text: root.sep-active-notes; font-family: TactusTheme.font-mono; font-size: 11px; color: TactusTheme.text-muted; vertical-alignment: center; }
                             }
                             HorizontalLayout {
-                                spacing: 14px;
-                                vertical-stretch: 1;
-                                alignment: center;
+                                spacing: 14px; vertical-stretch: 1; alignment: center;
                                 VerticalLayout {
-                                    alignment: center;
-                                    spacing: 4px;
+                                    alignment: center; spacing: 4px;
                                     Image { source: root.guitar-img; width: 126px; height: 120px; image-fit: contain; }
                                     Text { text: root.sep-guitar-label; font-family: TactusTheme.font-mono; font-size: 10px; color: TactusTheme.text-muted; horizontal-alignment: center; }
                                 }
                                 Rectangle { width: 1px; background: TactusTheme.border-default; }
                                 VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    alignment: center;
-                                    spacing: 8px;
+                                    horizontal-stretch: 1; alignment: center; spacing: 8px;
                                     Image { source: root.sep-piano-img; height: 106px; image-fit: contain; }
                                     Text { text: "Clavier exact 2+3 · " + root.sep-active-notes; font-size: 11px; color: TactusTheme.text-secondary; horizontal-alignment: center; }
                                 }
@@ -1093,15 +846,180 @@ export component OutilsWindow inherits Window {
                     }
                 }
 
+                // Séparation sub-tab 1: FULL CHORD & SCALE DICTIONARY (12x12 chords + 12x9 scales)
+                if root.sub-tab == 1 : VerticalLayout {
+                    vertical-stretch: 1; spacing: 12px;
+                    Rectangle {
+                        border-radius: TactusTheme.radius-card;
+                        background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
+                        VerticalLayout {
+                            padding: 16px; spacing: 10px;
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Text { text: "Dictionnaire d'accords (12×12) et de gammes (12×9)"; font-size: 14px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; vertical-alignment: center; }
+                                Chip { label: "Accords"; active: root.dict-mode == 0; accent-style: true; clicked => { root.dict-mode = 0; root.dict-changed(); } }
+                                Chip { label: "Gammes / Modes"; active: root.dict-mode == 1; accent-style: true; clicked => { root.dict-mode = 1; root.dict-changed(); } }
+                                ActionBtn { label: "▶ Écouter"; primary: true; clicked => { root.play-dict-chord(); } }
+                            }
+                            Text { text: "Fondamentale"; font-size: 11px; color: TactusTheme.text-muted; }
+                            HorizontalLayout {
+                                spacing: 5px;
+                                for rn[idx] in ["Do", "Do#", "Ré", "Ré#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si"] : Chip {
+                                    horizontal-stretch: 1; label: rn; active: root.dict-root == idx;
+                                    clicked => { root.dict-root = idx; root.dict-changed(); }
+                                }
+                            }
+                            if root.dict-mode == 0 : VerticalLayout {
+                                spacing: 5px;
+                                Text { text: "Qualité d'accord (12 types)"; font-size: 11px; color: TactusTheme.text-muted; }
+                                HorizontalLayout {
+                                    spacing: 5px;
+                                    for qn[idx] in ["Majeur", "Mineur", "Maj7", "m7", "7 (Dom.)", "Sus2"] : Chip {
+                                        horizontal-stretch: 1; label: qn; active: root.dict-quality == idx; accent-style: true;
+                                        clicked => { root.dict-quality = idx; root.dict-changed(); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 5px;
+                                    for qn[idx] in ["Sus4", "Diminué", "Add9", "Augmenté", "6 (Sixte)", "m7b5"] : Chip {
+                                        horizontal-stretch: 1; label: qn; active: root.dict-quality == (idx + 6); accent-style: true;
+                                        clicked => { root.dict-quality = idx + 6; root.dict-changed(); }
+                                    }
+                                }
+                            }
+                            if root.dict-mode == 1 : VerticalLayout {
+                                spacing: 5px;
+                                Text { text: "Gamme ou mode (9 types)"; font-size: 11px; color: TactusTheme.text-muted; }
+                                HorizontalLayout {
+                                    spacing: 5px;
+                                    for sn[idx] in ["Majeure", "Mineure nat.", "Dorien", "Mixolydien", "Lydien"] : Chip {
+                                        horizontal-stretch: 1; label: sn; active: root.dict-scale == idx; accent-style: true;
+                                        clicked => { root.dict-scale = idx; root.dict-changed(); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 5px;
+                                    for sn[idx] in ["Penta. maj.", "Penta. min.", "Phrygien", "Blues"] : Chip {
+                                        horizontal-stretch: 1; label: sn; active: root.dict-scale == (idx + 5); accent-style: true;
+                                        clicked => { root.dict-scale = idx + 5; root.dict-changed(); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        vertical-stretch: 1; spacing: 12px;
+                        Rectangle {
+                            horizontal-stretch: 1; border-radius: TactusTheme.radius-card;
+                            background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
+                            VerticalLayout {
+                                padding: 18px; spacing: 10px;
+                                Text { text: root.dict-title; font-size: 26px; font-weight: 600; color: TactusTheme.accent; }
+                                Rectangle { height: 1px; background: TactusTheme.border-default; }
+                                MetricCard { label: "Intervalles"; value: root.dict-intervals; }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    MetricCard { horizontal-stretch: 1; label: "Notes (FR)"; value: root.dict-notes-fr; value-font-size: 13px; }
+                                    MetricCard { horizontal-stretch: 1; label: "Notation (Intl)"; value: root.dict-notes-intl; value-font-size: 13px; }
+                                }
+                                Rectangle {
+                                    border-radius: 7px; background: TactusTheme.optical-bg; border-width: 1px; border-color: TactusTheme.optical-divider;
+                                    VerticalLayout {
+                                        padding: 10px; spacing: 2px;
+                                        Text { text: "Fréquences exactes (La4 = 440 Hz)"; font-size: 10.5px; color: TactusTheme.optical-muted; }
+                                        Text { text: root.dict-freqs; font-family: TactusTheme.font-mono; font-size: 12.5px; color: TactusTheme.optical-text; }
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1; border-radius: TactusTheme.radius-card;
+                            background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
+                            VerticalLayout {
+                                padding: 16px; spacing: 10px;
+                                Text { text: "Voicing visuel et doigtés"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; }
+                                HorizontalLayout {
+                                    vertical-stretch: 1; spacing: 14px; alignment: center;
+                                    VerticalLayout {
+                                        alignment: center; spacing: 4px;
+                                        Image { source: root.dict-guitar-img; width: 148px; height: 142px; image-fit: contain; }
+                                        Text { text: root.dict-guitar-label; font-family: TactusTheme.font-mono; font-size: 10.5px; color: TactusTheme.text-muted; horizontal-alignment: center; }
+                                    }
+                                    Rectangle { width: 1px; background: TactusTheme.border-default; }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1; alignment: center; spacing: 8px;
+                                        Image { source: root.dict-piano-img; height: 126px; image-fit: contain; }
+                                        Text { text: "Clavier exact 2+3 · " + root.dict-notes-fr; font-size: 11px; color: TactusTheme.text-secondary; horizontal-alignment: center; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Séparation sub-tab 2: LEAD SHEET TABLE + CAPO + 4 EXPORTS
+                if root.sub-tab == 2 : VerticalLayout {
+                    vertical-stretch: 1; spacing: 10px;
+                    Rectangle {
+                        vertical-stretch: 1; border-radius: TactusTheme.radius-card;
+                        background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
+                        VerticalLayout {
+                            padding: 16px; spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Text { text: "Feuille de route (Lead Sheet) — " + root.sep-file-title; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; vertical-alignment: center; }
+                                Text { text: "Capo guitare :"; font-size: 11.5px; color: TactusTheme.text-muted; vertical-alignment: center; }
+                                for cp in [0, 1, 2, 3, 4, 5, 6, 7] : Chip {
+                                    label: cp + ""; active: root.lead-capo == cp; accent-style: true;
+                                    clicked => { root.change-lead-capo(cp); }
+                                }
+                            }
+                            // Table header
+                            Rectangle {
+                                height: 28px; border-radius: 5px; background: TactusTheme.bg-track;
+                                HorizontalLayout {
+                                    padding-left: 12px; padding-right: 12px; spacing: 8px;
+                                    Text { text: "MES."; font-family: TactusTheme.font-mono; font-size: 10.5px; color: TactusTheme.text-muted; width: 64px; vertical-alignment: center; }
+                                    Text { text: "ACCORD RÉEL"; font-family: TactusTheme.font-mono; font-size: 10.5px; color: TactusTheme.text-muted; width: 110px; vertical-alignment: center; }
+                                    Text { text: "FORME CAPO " + root.lead-capo; font-family: TactusTheme.font-mono; font-size: 10.5px; color: TactusTheme.accent; width: 120px; vertical-alignment: center; }
+                                    Text { text: "DEGRÉ"; font-family: TactusTheme.font-mono; font-size: 10.5px; color: TactusTheme.text-muted; width: 68px; vertical-alignment: center; }
+                                    Text { text: "GUITARE"; font-family: TactusTheme.font-mono; font-size: 10.5px; color: TactusTheme.text-muted; width: 130px; vertical-alignment: center; }
+                                    Text { text: "NOTES (FR)"; font-family: TactusTheme.font-mono; font-size: 10.5px; color: TactusTheme.text-muted; horizontal-stretch: 1; vertical-alignment: center; }
+                                }
+                            }
+                            for lr[idx] in root.lead-rows : Rectangle {
+                                height: 34px; border-radius: 5px;
+                                background: Math.mod(idx, 2) == 0 ? TactusTheme.bg-surface-subtle : transparent;
+                                HorizontalLayout {
+                                    padding-left: 12px; padding-right: 12px; spacing: 8px;
+                                    Text { text: lr.bar; font-family: TactusTheme.font-mono; font-size: 11.5px; color: TactusTheme.text-muted; width: 64px; vertical-alignment: center; }
+                                    Text { text: lr.symbol; font-size: 13px; font-weight: 600; color: TactusTheme.text-primary; width: 110px; vertical-alignment: center; }
+                                    Text { text: lr.capo-symbol; font-size: 13px; font-weight: 600; color: TactusTheme.accent; width: 120px; vertical-alignment: center; }
+                                    Text { text: lr.degree; font-family: TactusTheme.font-mono; font-size: 11.5px; color: TactusTheme.text-secondary; width: 68px; vertical-alignment: center; }
+                                    Text { text: lr.guitar; font-family: TactusTheme.font-mono; font-size: 11.5px; color: TactusTheme.text-secondary; width: 130px; vertical-alignment: center; }
+                                    Text { text: lr.notes; font-size: 12px; color: TactusTheme.text-primary; horizontal-stretch: 1; vertical-alignment: center; }
+                                }
+                            }
+                            Rectangle { vertical-stretch: 1; }
+                            Rectangle { height: 1px; background: TactusTheme.border-default; }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Text { text: "Exports hors ligne (dossier au choix) :"; font-size: 11.5px; color: TactusTheme.text-secondary; horizontal-stretch: 1; vertical-alignment: center; }
+                                ActionBtn { label: "Grille .txt"; clicked => { root.export-lead-txt(); } }
+                                ActionBtn { label: "4 Stems WAV24"; clicked => { root.export-stems-wav24(); } }
+                                ActionBtn { label: "MIDI .mid + MusicXML"; primary: true; clicked => { root.export-midi-xml(); } }
+                            }
+                        }
+                    }
+                }
+
+                // Séparation sub-tab 3: Cache disque
                 if root.sub-tab == 3 : Rectangle {
-                    height: 196px;
-                    border-radius: TactusTheme.radius-card;
-                    background: TactusTheme.bg-surface;
-                    border-width: 1px;
-                    border-color: TactusTheme.border-default;
+                    height: 196px; border-radius: TactusTheme.radius-card;
+                    background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
                     VerticalLayout {
-                        padding: 14px;
-                        spacing: 8px;
+                        padding: 14px; spacing: 8px;
                         HorizontalLayout {
                             Text { text: "Cache disque des analyses et stems"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; vertical-alignment: center; }
                             Text { text: root.sep-cache-info; font-family: TactusTheme.font-mono; font-size: 11px; color: TactusTheme.text-muted; vertical-alignment: center; }
@@ -1110,11 +1028,8 @@ export component OutilsWindow inherits Window {
                         }
                         Rectangle { height: 1px; background: TactusTheme.border-default; }
                         for ce in root.cache-entries : Rectangle {
-                            height: 36px;
-                            border-radius: 6px;
-                            background: TactusTheme.bg-surface-subtle;
-                            border-width: 1px;
-                            border-color: TactusTheme.border-default;
+                            height: 36px; border-radius: 6px;
+                            background: TactusTheme.bg-surface-subtle; border-width: 1px; border-color: TactusTheme.border-default;
                             HorizontalLayout {
                                 padding-left: 12px; padding-right: 10px; spacing: 12px;
                                 Text { text: ce.title; font-size: 12px; font-weight: 600; color: TactusTheme.text-primary; width: 260px; vertical-alignment: center; overflow: elide; }
@@ -1128,44 +1043,33 @@ export component OutilsWindow inherits Window {
                                 }
                             }
                         }
-                        if root.cache-entries.length == 0 : Text {
-                            text: "Cache vide — importe un fichier audio pour mettre ses pistes en cache local.";
-                            font-size: 12px;
-                            color: TactusTheme.text-muted;
-                        }
+                        if root.cache-entries.length == 0 : Text { text: "Cache vide — importe un fichier audio pour mettre ses pistes en cache local."; font-size: 12px; color: TactusTheme.text-muted; }
                     }
                 }
             }
 
-            // === PAGE 2: PRATIQUE QUOTIDIENNE ===
+            // =========================================================================
+            // PAGE 2 : PRATIQUE QUOTIDIENNE (Boucle A-B | Accordeur | Métronome | Quintes)
+            // =========================================================================
             if root.active-page == 2 : VerticalLayout {
                 vertical-stretch: 1;
-                padding-left: 22px;
-                padding-right: 22px;
-                padding-top: 12px;
-                padding-bottom: 12px;
+                padding-left: 22px; padding-right: 22px; padding-top: 10px; padding-bottom: 10px;
                 spacing: 10px;
 
                 // Optical Dark Bay: 68% Looper / 32% Optical Tuner
                 Rectangle {
-                    vertical-stretch: 1.25;
-                    border-radius: TactusTheme.radius-card;
-                    background: TactusTheme.optical-bg;
-                    border-width: 1px;
-                    border-color: TactusTheme.optical-divider;
-                    clip: true;
-
+                    vertical-stretch: 1.2; border-radius: TactusTheme.radius-card;
+                    background: TactusTheme.optical-bg; border-width: 1px; border-color: TactusTheme.optical-divider; clip: true;
                     HorizontalLayout {
-                        // Left: A-B Looper
                         VerticalLayout {
                             horizontal-stretch: 68;
                             Rectangle {
-                                height: 38px;
+                                height: 36px;
                                 HorizontalLayout {
                                     padding-left: 14px; padding-right: 14px; spacing: 10px;
                                     Text { text: root.loop-file + " · 48 kHz"; font-size: 12px; color: TactusTheme.optical-text; vertical-alignment: center; overflow: elide; }
                                     Rectangle {
-                                        width: 78px; height: 24px; y: 7px; border-radius: 5px;
+                                        width: 78px; height: 24px; y: 6px; border-radius: 5px;
                                         background: #22201d; border-width: 1px; border-color: #3a3630;
                                         Text { text: "Importer…"; font-size: 11px; color: #eae6de; horizontal-alignment: center; vertical-alignment: center; }
                                         TouchArea { clicked => { root.import-looper-audio(); } }
@@ -1176,68 +1080,42 @@ export component OutilsWindow inherits Window {
                             }
                             Rectangle {
                                 vertical-stretch: 1;
-                                Image {
-                                    width: parent.width;
-                                    height: parent.height;
-                                    source: root.looper-canvas;
-                                    image-fit: fill;
-                                }
-                                TouchArea {
-                                    clicked => {
-                                        root.looper-waveform-clicked(self.mouse-x / max(1px, self.width));
-                                    }
-                                }
+                                Image { width: parent.width; height: parent.height; source: root.looper-canvas; image-fit: fill; }
+                                TouchArea { clicked => { root.looper-waveform-clicked(self.mouse-x / max(1px, self.width)); } }
                             }
                             Rectangle {
-                                height: 48px;
-                                background: TactusTheme.optical-bar;
+                                height: 44px; background: TactusTheme.optical-bar;
                                 Rectangle { y: 0px; height: 1px; background: TactusTheme.optical-divider; }
                                 HorizontalLayout {
-                                    padding-left: 14px; padding-right: 14px; spacing: 8px;
-                                    ActionBtn {
-                                        y: (parent.height - 32px) / 2;
-                                        label: root.loop-playing ? "‖ Pause" : "▶ Lire";
-                                        primary: true;
-                                        clicked => { root.toggle-looper-play(); }
-                                    }
+                                    padding-left: 12px; padding-right: 12px; spacing: 7px;
+                                    ActionBtn { y: (parent.height - 30px) / 2; label: root.loop-playing ? "‖ Pause" : "▶ Lire"; primary: true; clicked => { root.toggle-looper-play(); } }
                                     Rectangle {
-                                        width: 56px; height: 26px; y: (parent.height - 26px) / 2; border-radius: 5px;
-                                        background: root.loop-place-mode == 0 ? TactusTheme.accent-tint : #22201d;
-                                        border-width: 1px;
-                                        border-color: root.loop-place-mode == 0 ? TactusTheme.accent : #35322d;
+                                        width: 54px; height: 26px; y: (parent.height - 26px) / 2; border-radius: 5px;
+                                        background: root.loop-place-mode == 0 ? TactusTheme.accent-tint : #22201d; border-width: 1px; border-color: root.loop-place-mode == 0 ? TactusTheme.accent : #35322d;
                                         Text { text: "Poser A"; font-size: 10.5px; color: root.loop-place-mode == 0 ? TactusTheme.accent : #eae6de; horizontal-alignment: center; vertical-alignment: center; }
                                         TouchArea { clicked => { root.loop-place-mode = 0; } }
                                     }
                                     Rectangle {
-                                        width: 56px; height: 26px; y: (parent.height - 26px) / 2; border-radius: 5px;
-                                        background: root.loop-place-mode == 1 ? TactusTheme.accent-tint : #22201d;
-                                        border-width: 1px;
-                                        border-color: root.loop-place-mode == 1 ? TactusTheme.accent : #35322d;
+                                        width: 54px; height: 26px; y: (parent.height - 26px) / 2; border-radius: 5px;
+                                        background: root.loop-place-mode == 1 ? TactusTheme.accent-tint : #22201d; border-width: 1px; border-color: root.loop-place-mode == 1 ? TactusTheme.accent : #35322d;
                                         Text { text: "Poser B"; font-size: 10.5px; color: root.loop-place-mode == 1 ? TactusTheme.accent : #eae6de; horizontal-alignment: center; vertical-alignment: center; }
                                         TouchArea { clicked => { root.loop-place-mode = 1; } }
                                     }
-                                    Text { text: "Vitesse"; font-size: 11px; color: #8e887e; vertical-alignment: center; }
+                                    Text { text: "Vit."; font-size: 11px; color: #8e887e; vertical-alignment: center; }
                                     TactusSlider {
-                                        width: 104px;
-                                        y: (parent.height - 20px) / 2;
-                                        minimum: 0.5;
-                                        maximum: 1.5;
-                                        value <=> root.loop-speed;
-                                        fill-color: TactusTheme.accent;
-                                        track-color: #2e2b27;
-                                        thumb-color: #f4f1ea;
-                                        thumb-border: #141312;
+                                        width: 96px; y: (parent.height - 20px) / 2; minimum: 0.5; maximum: 1.5; value <=> root.loop-speed;
+                                        fill-color: TactusTheme.accent; track-color: #2e2b27; thumb-color: #f4f1ea; thumb-border: #141312;
                                         changed(_) => { root.looper-params-changed(); }
                                     }
-                                    Text { text: Math.round(root.loop-speed * 100) + " %"; font-family: TactusTheme.font-mono; font-size: 11.5px; color: #eae6de; width: 42px; vertical-alignment: center; }
+                                    Text { text: Math.round(root.loop-speed * 100) + "%"; font-family: TactusTheme.font-mono; font-size: 11px; color: #eae6de; width: 38px; vertical-alignment: center; }
                                     Rectangle { horizontal-stretch: 1; }
-                                    Text { text: "Transp."; font-size: 11px; color: #8e887e; vertical-alignment: center; }
+                                    Text { text: "Tr."; font-size: 11px; color: #8e887e; vertical-alignment: center; }
                                     Rectangle {
                                         width: 24px; height: 24px; y: (parent.height - 24px) / 2; border-radius: 5px; background: #22201d; border-width: 1px; border-color: #35322d;
                                         Text { text: "−"; color: #eae6de; horizontal-alignment: center; vertical-alignment: center; }
                                         TouchArea { clicked => { root.loop-semi = max(-12, root.loop-semi - 1); root.looper-params-changed(); } }
                                     }
-                                    Text { text: root.loop-semi + " st"; font-family: TactusTheme.font-mono; font-size: 11.5px; color: #eae6de; width: 38px; horizontal-alignment: center; vertical-alignment: center; }
+                                    Text { text: root.loop-semi + " st"; font-family: TactusTheme.font-mono; font-size: 11px; color: #eae6de; width: 36px; horizontal-alignment: center; vertical-alignment: center; }
                                     Rectangle {
                                         width: 24px; height: 24px; y: (parent.height - 24px) / 2; border-radius: 5px; background: #22201d; border-width: 1px; border-color: #35322d;
                                         Text { text: "+"; color: #eae6de; horizontal-alignment: center; vertical-alignment: center; }
@@ -1247,28 +1125,28 @@ export component OutilsWindow inherits Window {
                             }
                         }
                         Rectangle { width: 1px; background: TactusTheme.optical-divider; }
-                        // Right: Optical Tuner
                         Rectangle {
-                            horizontal-stretch: 32;
-                            background: TactusTheme.optical-bg-alt;
+                            horizontal-stretch: 32; background: TactusTheme.optical-bg-alt;
                             VerticalLayout {
-                                padding: 16px;
-                                spacing: 8px;
+                                padding: 14px; spacing: 5px;
                                 HorizontalLayout {
-                                    Text { text: "Accordeur optique"; font-size: 11.5px; color: #8e887e; horizontal-stretch: 1; }
-                                    Text { text: root.tuner-in-tune ? "● Juste" : "● Écart"; font-size: 11.5px; color: root.tuner-in-tune ? #4fb380 : TactusTheme.accent; }
+                                    Text { text: "Accordeur optique"; font-size: 11px; color: #8e887e; horizontal-stretch: 1; }
+                                    Text { text: root.tuner-in-tune ? "● Juste" : "● Écart"; font-size: 11px; color: root.tuner-in-tune ? #4fb380 : TactusTheme.accent; }
                                 }
-                                Image { source: root.tuner-img; height: 124px; image-fit: contain; }
-                                Text { text: root.tuner-note; font-family: TactusTheme.font-mono; font-size: 46px; font-weight: 600; color: TactusTheme.optical-text; horizontal-alignment: center; }
-                                Text { text: root.tuner-freq; font-family: TactusTheme.font-mono; font-size: 13px; color: #9a948b; horizontal-alignment: center; }
-                                Text { text: root.tuner-cents; font-family: TactusTheme.font-mono; font-size: 15px; font-weight: 600; color: root.tuner-in-tune ? #4fb380 : TactusTheme.accent; horizontal-alignment: center; }
+                                Image { source: root.tuner-img; height: 112px; image-fit: contain; }
+                                Text { text: root.tuner-note; font-family: TactusTheme.font-mono; font-size: 42px; font-weight: 600; color: TactusTheme.optical-text; horizontal-alignment: center; }
+                                Text { text: root.tuner-freq; font-family: TactusTheme.font-mono; font-size: 12.5px; color: #9a948b; horizontal-alignment: center; }
+                                Text { text: root.tuner-cents; font-family: TactusTheme.font-mono; font-size: 14px; font-weight: 600; color: root.tuner-in-tune ? #4fb380 : TactusTheme.accent; horizontal-alignment: center; }
                                 Rectangle { vertical-stretch: 1; }
                                 HorizontalLayout {
-                                    Text { text: "La4 = 440 Hz"; font-family: TactusTheme.font-mono; font-size: 10.5px; color: #8e887e; horizontal-stretch: 1; vertical-alignment: center; }
                                     Text {
-                                        text: root.tuner-mode == 0 ? "Chromatique" : "Guitare";
-                                        font-size: 10.5px; color: #eae6de;
-                                        TouchArea { clicked => { root.tuner-mode = root.tuner-mode == 0 ? 1 : 0; } }
+                                        text: root.tuner-a4-idx == 0 ? "La4 = 432 Hz" : (root.tuner-a4-idx == 2 ? "La4 = 442 Hz" : (root.tuner-a4-idx == 3 ? "La4 = 444 Hz" : "La4 = 440 Hz"));
+                                        font-family: TactusTheme.font-mono; font-size: 10px; color: #8e887e; horizontal-stretch: 1; vertical-alignment: center;
+                                    }
+                                    Text {
+                                        text: root.tuner-tuning < 0 ? "Chromatique" : "Instrument";
+                                        font-size: 10px; color: #eae6de; vertical-alignment: center;
+                                        TouchArea { clicked => { root.sub-tab = 1; } }
                                     }
                                 }
                             }
@@ -1276,155 +1154,287 @@ export component OutilsWindow inherits Window {
                     }
                 }
 
-                // Bottom 2 cards: Metronome 6/8 + Circle of Fifths & Drone
-                HorizontalLayout {
-                    height: 218px;
-                    spacing: 12px;
-
+                // Pratique sub-tab 0: Boucle A-B + Fine controls + Quick metronome & Drone
+                if root.sub-tab == 0 : HorizontalLayout {
+                    height: 224px; spacing: 12px;
                     Rectangle {
-                        horizontal-stretch: 1;
-                        border-radius: TactusTheme.radius-card;
-                        background: TactusTheme.bg-surface;
-                        border-width: 1px;
-                        border-color: TactusTheme.border-default;
+                        horizontal-stretch: 1; border-radius: TactusTheme.radius-card;
+                        background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
                         VerticalLayout {
-                            padding: 18px;
-                            spacing: 12px;
+                            padding: 15px; spacing: 9px;
                             HorizontalLayout {
-                                Text { text: "Métronome"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; }
-                                HorizontalLayout {
-                                    spacing: 4px;
-                                    for sl[idx] in ["2/4", "3/4", "4/4", "6/8"] : Rectangle {
-                                        width: 36px; height: 22px; border-radius: 5px;
-                                        background: root.metro-sig == idx ? TactusTheme.text-primary : TactusTheme.bg-track;
-                                        Text { text: sl; font-family: TactusTheme.font-mono; font-size: 10.5px; color: root.metro-sig == idx ? TactusTheme.bg-surface : TactusTheme.text-secondary; horizontal-alignment: center; vertical-alignment: center; }
-                                        TouchArea { clicked => { root.select-metro-sig(idx); } }
-                                    }
-                                }
+                                Text { text: "Contrôles précis de boucle A–B"; font-size: 13px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; }
+                                ActionBtn { label: "Réinit. A–B"; compact: true; clicked => { root.looper-nudge(2, 0.0); } }
                             }
                             HorizontalLayout {
-                                spacing: 12px;
-                                alignment: start;
-                                Text { text: Math.round(root.metro-bpm) + ""; font-family: TactusTheme.font-mono; font-size: 42px; font-weight: 600; color: TactusTheme.text-primary; }
-                                Text { text: "BPM"; font-size: 14px; color: TactusTheme.text-muted; vertical-alignment: center; }
-                                Rectangle { horizontal-stretch: 1; }
-                                TactusSlider {
-                                    width: 140px; y: (parent.height - 20px) / 2; minimum: 40; maximum: 220;
-                                    value <=> root.metro-bpm;
-                                    fill-color: TactusTheme.accent;
-                                    changed(v) => { root.change-metro-bpm(v); }
-                                }
+                                spacing: 6px;
+                                Text { text: "Point A"; font-size: 11.5px; color: TactusTheme.text-secondary; width: 54px; vertical-alignment: center; }
+                                Chip { label: "−0,5 s"; clicked => { root.looper-nudge(0, -0.5); } }
+                                Chip { label: "+0,5 s"; clicked => { root.looper-nudge(0, 0.5); } }
+                                Rectangle { width: 10px; }
+                                Text { text: "Point B"; font-size: 11.5px; color: TactusTheme.text-secondary; width: 54px; vertical-alignment: center; }
+                                Chip { label: "−0,5 s"; clicked => { root.looper-nudge(1, -0.5); } }
+                                Chip { label: "+0,5 s"; clicked => { root.looper-nudge(1, 0.5); } }
                             }
+                            Text { text: "Préréglages vitesse (time-stretch WSOLA, hauteur préservée)"; font-size: 11px; color: TactusTheme.text-muted; }
                             HorizontalLayout {
-                                spacing: 8px;
-                                height: 24px;
-                                for b in [0, 1, 2, 3, 4, 5] : Rectangle {
-                                    horizontal-stretch: 1;
-                                    border-radius: 5px;
-                                    background: (root.metro-playing && root.metro-beat == b)
-                                        ? (b == 0 ? TactusTheme.accent : (b == 3 && root.metro-sig == 3 ? TactusTheme.text-primary : TactusTheme.teal))
-                                        : (b == 0 ? TactusTheme.accent : (b == 3 && root.metro-sig == 3 ? #2b2926 : TactusTheme.bg-track));
-                                    border-width: 1px;
-                                    border-color: TactusTheme.border-default;
-                                    Text {
-                                        text: (b + 1) + "";
-                                        font-family: TactusTheme.font-mono;
-                                        font-size: 10.5px;
-                                        font-weight: 600;
-                                        color: ((root.metro-playing && root.metro-beat == b) || b == 0 || (b == 3 && root.metro-sig == 3)) ? #ffffff : TactusTheme.text-secondary;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
+                                spacing: 6px;
+                                for sp in [50, 75, 90, 100] : Chip {
+                                    horizontal-stretch: 1; label: sp + " %";
+                                    active: Math.round(root.loop-speed * 100) == sp; accent-style: true;
+                                    clicked => { root.loop-speed = sp / 100.0; root.looper-params-changed(); }
                                 }
                             }
                             Rectangle { vertical-stretch: 1; }
                             HorizontalLayout {
                                 spacing: 8px;
-                                HorizontalLayout {
-                                    spacing: 3px;
-                                    for sub[idx] in ["Noire", "Croche", "Triolet"] : Rectangle {
-                                        width: 58px; height: 28px; border-radius: 6px;
-                                        background: root.metro-subdiv == idx ? TactusTheme.bg-surface-subtle : TactusTheme.bg-track;
-                                        border-width: 1px;
-                                        border-color: root.metro-subdiv == idx ? TactusTheme.border-strong : transparent;
-                                        Text { text: sub; font-size: 11px; color: TactusTheme.text-primary; horizontal-alignment: center; vertical-alignment: center; }
-                                        TouchArea { clicked => { root.select-metro-subdiv(idx); } }
-                                    }
-                                }
-                                Rectangle { horizontal-stretch: 1; }
-                                ActionBtn { label: "Tap Tempo"; clicked => { root.tap-tempo(); } }
-                                ActionBtn { label: root.metro-playing ? "Arrêter" : "Démarrer"; primary: true; clicked => { root.toggle-metro(); } }
+                                Text { text: "Métronome rapide : " + Math.round(root.metro-bpm) + " BPM (" + root.metro-marking + ")"; font-family: TactusTheme.font-mono; font-size: 11px; color: TactusTheme.text-secondary; horizontal-stretch: 1; vertical-alignment: center; }
+                                ActionBtn { label: "Tap"; compact: true; clicked => { root.tap-tempo(); } }
+                                ActionBtn { label: root.metro-playing ? "Stop" : "Clic"; compact: true; primary: true; clicked => { root.toggle-metro(); } }
                             }
                         }
                     }
-
                     Rectangle {
-                        horizontal-stretch: 1;
-                        border-radius: TactusTheme.radius-card;
-                        background: TactusTheme.bg-surface;
-                        border-width: 1px;
-                        border-color: TactusTheme.border-default;
+                        horizontal-stretch: 1; border-radius: TactusTheme.radius-card;
+                        background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
                         VerticalLayout {
-                            padding: 16px;
-                            spacing: 10px;
+                            padding: 15px; spacing: 8px;
                             HorizontalLayout {
-                                Text { text: "Cercle des quintes et bourdon"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; }
-                                Rectangle {
-                                    width: 24px; height: 22px; border-radius: 5px; border-width: 1px; border-color: TactusTheme.border-default;
-                                    Text { text: "‹"; horizontal-alignment: center; vertical-alignment: center; color: TactusTheme.text-primary; }
-                                    TouchArea { clicked => { root.select-cof-key(Math.mod(root.cof-selected + 11, 12)); } }
-                                }
+                                Text { text: "Cercle des quintes et bourdon"; font-size: 13px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; }
+                                Chip { label: "‹"; clicked => { root.select-cof-key(Math.mod(root.cof-selected + 11, 12)); } }
                                 Rectangle { width: 4px; }
-                                Rectangle {
-                                    width: 24px; height: 22px; border-radius: 5px; border-width: 1px; border-color: TactusTheme.border-default;
-                                    Text { text: "›"; horizontal-alignment: center; vertical-alignment: center; color: TactusTheme.text-primary; }
-                                    TouchArea { clicked => { root.select-cof-key(Math.mod(root.cof-selected + 1, 12)); } }
-                                }
+                                Chip { label: "›"; clicked => { root.select-cof-key(Math.mod(root.cof-selected + 1, 12)); } }
                             }
                             HorizontalLayout {
-                                spacing: 16px;
-                                alignment: center;
+                                spacing: 14px; alignment: center;
                                 Rectangle {
-                                    width: 164px;
-                                    height: 164px;
+                                    width: 158px; height: 158px;
                                     Image { source: root.cof-img; width: parent.width; height: parent.height; image-fit: contain; }
-                                    TouchArea {
-                                        clicked => {
-                                            root.cof-clicked(self.mouse-x / max(1px, self.width), self.mouse-y / max(1px, self.height));
-                                        }
-                                    }
+                                    TouchArea { clicked => { root.cof-clicked(self.mouse-x / max(1px, self.width), self.mouse-y / max(1px, self.height)); } }
                                 }
                                 VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    alignment: center;
-                                    spacing: 10px;
+                                    horizontal-stretch: 1; alignment: center; spacing: 8px;
                                     Rectangle {
-                                        height: 62px;
-                                        border-radius: 8px;
-                                        background: TactusTheme.bg-surface-subtle;
-                                        border-width: 1px;
-                                        border-color: TactusTheme.border-default;
+                                        height: 58px; border-radius: 8px; background: TactusTheme.bg-surface-subtle; border-width: 1px; border-color: TactusTheme.border-default;
                                         VerticalLayout {
-                                            padding: 10px;
-                                            spacing: 3px;
-                                            Text { text: root.cof-major-label + " majeur"; font-size: 18px; font-weight: 600; color: TactusTheme.accent; }
-                                            Text { text: root.cof-rel-label; font-size: 11px; color: TactusTheme.text-secondary; }
+                                            padding: 9px; spacing: 2px;
+                                            Text { text: root.cof-major-label + " majeur"; font-size: 17px; font-weight: 600; color: TactusTheme.accent; }
+                                            Text { text: root.cof-rel-label; font-size: 10.5px; color: TactusTheme.text-secondary; overflow: elide; }
                                         }
                                     }
                                     Rectangle {
-                                        height: 40px;
-                                        border-radius: 8px;
+                                        height: 38px; border-radius: 8px;
                                         background: root.drone-active ? TactusTheme.accent : TactusTheme.accent-tint;
-                                        border-width: 1px;
-                                        border-color: TactusTheme.accent;
+                                        border-width: 1px; border-color: TactusTheme.accent;
                                         HorizontalLayout {
-                                            padding-left: 12px; padding-right: 12px; alignment: space-between;
-                                            Text { text: root.drone-active ? "● " + root.drone-label + " (actif)" : root.drone-label; font-size: 12.5px; font-weight: 600; color: root.drone-active ? #ffffff : TactusTheme.text-primary; vertical-alignment: center; }
-                                            Text { text: root.drone-freq-text; font-family: TactusTheme.font-mono; font-size: 11.5px; color: root.drone-active ? #ffffff : TactusTheme.accent; vertical-alignment: center; }
+                                            padding-left: 10px; padding-right: 10px; alignment: space-between;
+                                            Text { text: root.drone-active ? "● " + root.drone-label + " (actif)" : root.drone-label; font-size: 12px; font-weight: 600; color: root.drone-active ? #ffffff : TactusTheme.text-primary; vertical-alignment: center; }
+                                            Text { text: root.drone-freq-text; font-family: TactusTheme.font-mono; font-size: 11px; color: root.drone-active ? #ffffff : TactusTheme.accent; vertical-alignment: center; }
                                         }
                                         TouchArea { clicked => { root.toggle-drone(); } }
                                     }
-                                    Text { text: "Degrés : " + root.cof-degrees; font-family: TactusTheme.font-mono; font-size: 10.5px; color: TactusTheme.text-muted; }
+                                    Text { text: "Degrés : " + root.cof-degrees; font-family: TactusTheme.font-mono; font-size: 10px; color: TactusTheme.text-muted; overflow: elide; }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Pratique sub-tab 1: MULTI-INSTRUMENT TUNER + A4 CALIBRATION
+                if root.sub-tab == 1 : Rectangle {
+                    height: 224px; border-radius: TactusTheme.radius-card;
+                    background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
+                    VerticalLayout {
+                        padding: 16px; spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "Accordeur multi-instruments et référence La4"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; vertical-alignment: center; }
+                            Text { text: "La4 :"; font-size: 11.5px; color: TactusTheme.text-muted; vertical-alignment: center; }
+                            for hz_lbl[idx] in ["432 Hz", "440 Hz", "442 Hz", "444 Hz"] : Chip {
+                                label: hz_lbl; active: root.tuner-a4-idx == idx; accent-style: true;
+                                clicked => { root.select-tuner-a4(idx); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 5px;
+                            Chip { horizontal-stretch: 1; label: "Chromatique"; active: root.tuner-tuning == -1; clicked => { root.select-tuner-tuning(-1); } }
+                            for tname[idx] in ["Guitare Std", "Drop D", "DADGAD", "Basse 4c", "Ukulélé", "Violon"] : Chip {
+                                horizontal-stretch: 1; label: tname; active: root.tuner-tuning == idx;
+                                clicked => { root.select-tuner-tuning(idx); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            for sb in root.tuner-strings : Rectangle {
+                                horizontal-stretch: 1; height: 64px; border-radius: 8px;
+                                background: sb.active ? TactusTheme.accent-tint : TactusTheme.bg-surface-subtle;
+                                border-width: sb.active ? 1.5px : 1px;
+                                border-color: sb.active ? TactusTheme.accent : TactusTheme.border-default;
+                                VerticalLayout {
+                                    alignment: center; spacing: 3px;
+                                    Text { text: sb.label; font-family: TactusTheme.font-mono; font-size: 17px; font-weight: 600; color: sb.active ? TactusTheme.accent : TactusTheme.text-primary; horizontal-alignment: center; }
+                                    Text { text: sb.hz-text; font-family: TactusTheme.font-mono; font-size: 10.5px; color: TactusTheme.text-muted; horizontal-alignment: center; }
+                                }
+                                TouchArea { clicked => { root.audition-freq(sb.freq); } }
+                            }
+                            if root.tuner-strings.length == 0 : Rectangle {
+                                horizontal-stretch: 1; height: 64px; border-radius: 8px; background: TactusTheme.bg-surface-subtle; border-width: 1px; border-color: TactusTheme.border-default;
+                                Text { text: "Mode chromatique libre : toutes les notes de C2 à C6 détectées selon la référence La4."; font-size: 12px; color: TactusTheme.text-secondary; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                        }
+                        Rectangle {
+                            height: 36px; border-radius: 7px; background: TactusTheme.optical-bg; border-width: 1px; border-color: TactusTheme.optical-divider;
+                            HorizontalLayout {
+                                padding-left: 14px; padding-right: 14px; alignment: space-between;
+                                Text { text: root.tuner-guide-text; font-family: TactusTheme.font-mono; font-size: 12px; color: root.tuner-in-tune ? #4fb380 : TactusTheme.optical-text; vertical-alignment: center; }
+                                Text { text: "Clique une corde pour écouter sa fréquence de référence"; font-size: 10.5px; color: TactusTheme.optical-muted; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                }
+
+                // Pratique sub-tab 2: FULL METRONOME (6 signatures + clickable accent pads + Speed Trainer + Gap)
+                if root.sub-tab == 2 : Rectangle {
+                    height: 224px; border-radius: TactusTheme.radius-card;
+                    background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
+                    VerticalLayout {
+                        padding: 15px; spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: Math.round(root.metro-bpm) + ""; font-family: TactusTheme.font-mono; font-size: 32px; font-weight: 600; color: TactusTheme.text-primary; vertical-alignment: center; }
+                            VerticalLayout {
+                                alignment: center;
+                                Text { text: "BPM · " + root.metro-marking; font-size: 11.5px; font-weight: 600; color: TactusTheme.accent; }
+                                Text { text: root.metro-bar-text; font-family: TactusTheme.font-mono; font-size: 10.5px; color: TactusTheme.text-muted; }
+                            }
+                            TactusSlider {
+                                horizontal-stretch: 1; y: 10px; minimum: 40; maximum: 220; value <=> root.metro-bpm;
+                                fill-color: TactusTheme.accent; changed(v) => { root.change-metro-bpm(v); }
+                            }
+                            for sl[idx] in ["2/4", "3/4", "4/4", "6/8", "5/4", "7/8"] : Chip {
+                                label: sl; active: root.metro-sig == idx;
+                                clicked => { root.select-metro-sig(idx); }
+                            }
+                        }
+                        // Dynamic clickable beat accent pads
+                        HorizontalLayout {
+                            spacing: 8px; height: 42px;
+                            for bp[idx] in root.beat-pads : Rectangle {
+                                horizontal-stretch: 1; border-radius: 7px;
+                                background: (root.metro-playing && root.metro-beat == idx)
+                                    ? TactusTheme.accent
+                                    : (bp.level == 3 ? #3a231c : (bp.level == 2 ? #2b2926 : (bp.level == 1 ? TactusTheme.bg-track : TactusTheme.bg-canvas)));
+                                border-width: 1px;
+                                border-color: (root.metro-playing && root.metro-beat == idx) ? TactusTheme.accent-hover : (bp.level == 0 ? TactusTheme.border-default : TactusTheme.border-strong);
+                                VerticalLayout {
+                                    alignment: center; spacing: 1px;
+                                    Text {
+                                        text: (idx + 1) + ""; font-family: TactusTheme.font-mono; font-size: 13px; font-weight: 600;
+                                        color: ((root.metro-playing && root.metro-beat == idx) || bp.level >= 2) ? #ffffff : TactusTheme.text-primary;
+                                        horizontal-alignment: center;
+                                    }
+                                    Text {
+                                        text: bp.label; font-size: 9.5px;
+                                        color: ((root.metro-playing && root.metro-beat == idx) || bp.level >= 2) ? #f4f1ea : TactusTheme.text-muted;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+                                TouchArea { clicked => { root.cycle-beat-accent(idx); } }
+                            }
+                        }
+                        // Speed trainer & Gap trainer row
+                        Rectangle {
+                            height: 36px; border-radius: 7px; background: TactusTheme.bg-surface-subtle; border-width: 1px; border-color: TactusTheme.border-default;
+                            HorizontalLayout {
+                                padding-left: 10px; padding-right: 10px; spacing: 8px;
+                                Chip { label: root.trainer-enabled ? "Coach vitesse : ON" : "Coach vitesse : OFF"; active: root.trainer-enabled; accent-style: true; clicked => { root.trainer-enabled = !root.trainer-enabled; root.trainer-changed(); } }
+                                Chip { label: "+" + root.trainer-step + " BPM"; clicked => { root.trainer-step = root.trainer-step >= 10 ? 2 : root.trainer-step + 2; root.trainer-changed(); } }
+                                Chip { label: "/ " + root.trainer-every + " mes."; clicked => { root.trainer-every = root.trainer-every >= 8 ? 2 : root.trainer-every + 2; root.trainer-changed(); } }
+                                Chip { label: "Cible " + root.trainer-target; clicked => { root.trainer-target = root.trainer-target >= 180 ? 100 : root.trainer-target + 20; root.trainer-changed(); } }
+                                Rectangle { horizontal-stretch: 1; }
+                                Text { text: "Silence (Gap) :"; font-size: 11px; color: TactusTheme.text-muted; vertical-alignment: center; }
+                                for gm[idx] in ["Off", "3+1", "2+2"] : Chip {
+                                    label: gm; active: root.gap-mode == idx;
+                                    clicked => { root.gap-mode = idx; root.trainer-changed(); }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            for sub[idx] in ["Noire", "Croche", "Triolet"] : Chip {
+                                label: sub; active: root.metro-subdiv == idx;
+                                clicked => { root.select-metro-subdiv(idx); }
+                            }
+                            Text { text: "Clique un temps pour cycler : Fort / Moyen / Normal / Muet"; font-size: 10.5px; color: TactusTheme.text-muted; horizontal-stretch: 1; vertical-alignment: center; }
+                            ActionBtn { label: "Tap Tempo"; clicked => { root.tap-tempo(); } }
+                            ActionBtn { label: root.metro-playing ? "Arrêter" : "Démarrer"; primary: true; clicked => { root.toggle-metro(); } }
+                        }
+                    }
+                }
+
+                // Pratique sub-tab 3: CIRCLE OF FIFTHS + DIATONIC CHORDS + 5 PLAYABLE PROGRESSIONS
+                if root.sub-tab == 3 : HorizontalLayout {
+                    height: 224px; spacing: 12px;
+                    Rectangle {
+                        width: 404px; border-radius: TactusTheme.radius-card;
+                        background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
+                        VerticalLayout {
+                            padding: 13px; spacing: 8px;
+                            HorizontalLayout {
+                                Text { text: "Cercle des quintes"; font-size: 13px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; }
+                                Chip { label: "‹"; clicked => { root.select-cof-key(Math.mod(root.cof-selected + 11, 12)); } }
+                                Rectangle { width: 4px; }
+                                Chip { label: "›"; clicked => { root.select-cof-key(Math.mod(root.cof-selected + 1, 12)); } }
+                            }
+                            HorizontalLayout {
+                                spacing: 12px; alignment: center;
+                                Rectangle {
+                                    width: 162px; height: 162px;
+                                    Image { source: root.cof-img; width: parent.width; height: parent.height; image-fit: contain; }
+                                    TouchArea { clicked => { root.cof-clicked(self.mouse-x / max(1px, self.width), self.mouse-y / max(1px, self.height)); } }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1; alignment: center; spacing: 8px;
+                                    Text { text: root.cof-major-label + " majeur"; font-size: 19px; font-weight: 600; color: TactusTheme.accent; }
+                                    Text { text: root.cof-rel-label; font-size: 10.5px; color: TactusTheme.text-secondary; wrap: word-wrap; }
+                                    ActionBtn { label: root.drone-active ? "● Bourdon actif" : "▶ Bourdon " + root.drone-freq-text; primary: root.drone-active; compact: true; clicked => { root.toggle-drone(); } }
+                                    ActionBtn { label: "▶ Gamme"; compact: true; clicked => { root.play-cof-scale(); } }
+                                }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: TactusTheme.radius-card;
+                        background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
+                        VerticalLayout {
+                            padding: 13px; spacing: 7px;
+                            Text { text: "Accords diatoniques et progressions jouables (" + root.cof-major-label + " majeur)"; font-size: 13px; font-weight: 600; color: TactusTheme.text-primary; }
+                            HorizontalLayout {
+                                spacing: 5px;
+                                for dc in root.diatonic-chords : Rectangle {
+                                    horizontal-stretch: 1; height: 42px; border-radius: 6px;
+                                    background: TactusTheme.bg-surface-subtle; border-width: 1px; border-color: TactusTheme.border-default;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Text { text: dc.numeral; font-family: TactusTheme.font-mono; font-size: 9.5px; color: TactusTheme.text-muted; horizontal-alignment: center; }
+                                        Text { text: dc.symbol; font-size: 13px; font-weight: 600; color: TactusTheme.text-primary; horizontal-alignment: center; }
+                                    }
+                                    TouchArea { clicked => { root.play-diatonic-chord(dc.idx); } }
+                                }
+                            }
+                            VerticalLayout {
+                                spacing: 4px;
+                                for pr in root.progressions : Rectangle {
+                                    height: 24px; border-radius: 5px; background: pta.has-hover ? TactusTheme.accent-tint : TactusTheme.bg-surface-subtle;
+                                    border-width: 1px; border-color: pta.has-hover ? TactusTheme.accent : TactusTheme.border-default;
+                                    HorizontalLayout {
+                                        padding-left: 10px; padding-right: 10px; spacing: 10px;
+                                        Text { text: pr.name; font-size: 11px; font-weight: 600; color: TactusTheme.text-primary; width: 106px; vertical-alignment: center; }
+                                        Text { text: pr.numerals; font-family: TactusTheme.font-mono; font-size: 10.5px; color: TactusTheme.accent; width: 108px; vertical-alignment: center; }
+                                        Text { text: pr.chords-text; font-family: TactusTheme.font-mono; font-size: 10.5px; color: TactusTheme.text-secondary; horizontal-stretch: 1; vertical-alignment: center; }
+                                        Text { text: "▶"; font-size: 10px; color: TactusTheme.accent; vertical-alignment: center; }
+                                    }
+                                    pta := TouchArea { clicked => { root.play-progression(pr.idx); } }
                                 }
                             }
                         }
@@ -1432,70 +1442,44 @@ export component OutilsWindow inherits Window {
                 }
             }
 
-            // === PAGE 3: TROUSSE TERRAIN ===
+            // =========================================================================
+            // PAGE 3 : TROUSSE TERRAIN (RTA/LUFS | Générateur | Phase | Calculateurs)
+            // =========================================================================
             if root.active-page == 3 : VerticalLayout {
                 vertical-stretch: 1;
-                padding-left: 26px;
-                padding-right: 26px;
-                padding-top: 12px;
-                padding-bottom: 12px;
-                spacing: 12px;
+                padding-left: 22px; padding-right: 22px; padding-top: 10px; padding-bottom: 10px;
+                spacing: 10px;
 
-                // Optical Dark Bay: 73% RTA / 27% True Peak & LUFS
-                Rectangle {
-                    vertical-stretch: 1.4;
-                    border-radius: TactusTheme.radius-card;
-                    background: TactusTheme.optical-bg;
-                    border-width: 1px;
-                    border-color: TactusTheme.optical-divider;
-                    clip: true;
-
+                // Optical Dark Bay: RTA & LUFS (hidden on full Calculateurs workbench)
+                if root.sub-tab != 3 : Rectangle {
+                    vertical-stretch: 1.35; border-radius: TactusTheme.radius-card;
+                    background: TactusTheme.optical-bg; border-width: 1px; border-color: TactusTheme.optical-divider; clip: true;
                     HorizontalLayout {
                         VerticalLayout {
-                            horizontal-stretch: 73;
-                            padding: 12px;
-                            spacing: 6px;
+                            horizontal-stretch: 73; padding: 12px; spacing: 6px;
                             HorizontalLayout {
                                 Text { text: "Analyseur RTA / FFT  8192 pts · Hann"; font-size: 12px; font-weight: 500; color: TactusTheme.optical-text; horizontal-stretch: 1; }
+                                Text { text: root.rta-dom-text; font-family: TactusTheme.font-mono; font-size: 10.5px; color: #4fb3a2; }
+                                Rectangle { width: 14px; }
                                 Text {
-                                    text: "RAZ Peak Hold";
-                                    font-family: TactusTheme.font-mono;
-                                    font-size: 10.5px;
-                                    color: #e57a52;
+                                    text: "RAZ Peak Hold"; font-family: TactusTheme.font-mono; font-size: 10.5px; color: #e57a52;
                                     TouchArea { clicked => { root.reset-peak-hold(); } }
                                 }
                             }
                             Rectangle {
                                 vertical-stretch: 1;
-                                Image {
-                                    width: parent.width;
-                                    height: parent.height;
-                                    source: root.rta-img;
-                                    image-fit: fill;
-                                }
+                                Image { width: parent.width; height: parent.height; source: root.rta-img; image-fit: fill; }
                                 TouchArea {
-                                    clicked => {
-                                        root.rta-clicked(self.mouse-x / max(1px, self.width));
-                                    }
-                                    moved => {
-                                        if (self.pressed) {
-                                            root.rta-clicked(self.mouse-x / max(1px, self.width));
-                                        }
-                                    }
+                                    clicked => { root.rta-clicked(self.mouse-x / max(1px, self.width)); }
+                                    moved => { if (self.pressed) { root.rta-clicked(self.mouse-x / max(1px, self.width)); } }
                                 }
                             }
                             HorizontalLayout {
                                 spacing: 10px;
                                 Text { text: "Curseur"; font-size: 10.5px; color: #8e887e; vertical-alignment: center; }
                                 TactusSlider {
-                                    horizontal-stretch: 1;
-                                    minimum: 20;
-                                    maximum: 16000;
-                                    value <=> root.rta-cursor-hz;
-                                    fill-color: #4fb3a2;
-                                    track-color: #2b2825;
-                                    thumb-color: #eae6de;
-                                    thumb-border: #141312;
+                                    horizontal-stretch: 1; minimum: 20; maximum: 16000; value <=> root.rta-cursor-hz;
+                                    fill-color: #4fb3a2; track-color: #2b2825; thumb-color: #eae6de; thumb-border: #141312;
                                     changed(v) => { root.rta-cursor-changed(v); }
                                 }
                                 Text { text: Math.round(root.rta-cursor-hz) + " Hz"; font-family: TactusTheme.font-mono; font-size: 10.5px; color: #eae6de; width: 62px; horizontal-alignment: right; vertical-alignment: center; }
@@ -1503,40 +1487,32 @@ export component OutilsWindow inherits Window {
                         }
                         Rectangle { width: 1px; background: TactusTheme.optical-divider; }
                         Rectangle {
-                            horizontal-stretch: 27;
-                            background: TactusTheme.optical-bg-alt;
+                            horizontal-stretch: 27; background: TactusTheme.optical-bg-alt;
                             VerticalLayout {
-                                padding: 14px;
-                                spacing: 8px;
+                                padding: 14px; spacing: 8px;
                                 HorizontalLayout {
                                     Text { text: "True Peak et LUFS"; font-size: 12px; color: TactusTheme.optical-text; horizontal-stretch: 1; }
                                     Text { text: "4×"; font-family: TactusTheme.font-mono; font-size: 10.5px; color: #8e887e; }
                                 }
                                 HorizontalLayout {
-                                    vertical-stretch: 1;
-                                    spacing: 12px;
-                                    Image { source: root.meters-img; width: 112px; image-fit: fill; }
+                                    vertical-stretch: 1; spacing: 12px;
+                                    Image { source: root.meters-img; width: 108px; image-fit: fill; }
                                     VerticalLayout {
-                                        horizontal-stretch: 1;
-                                        alignment: space-between;
+                                        horizontal-stretch: 1; alignment: space-between;
                                         VerticalLayout {
                                             spacing: 2px;
                                             Text { text: "True Peak"; font-size: 10.5px; color: #8e887e; }
-                                            Text { text: root.tp-max-text + " dBTP"; font-family: TactusTheme.font-mono; font-size: 20px; font-weight: 600; color: TactusTheme.optical-text; }
+                                            Text { text: root.tp-max-text + " dBTP"; font-family: TactusTheme.font-mono; font-size: 19px; font-weight: 600; color: TactusTheme.optical-text; }
                                         }
                                         VerticalLayout {
-                                            spacing: 8px;
-                                            HorizontalLayout { Text { text: "LUFS-M"; font-size: 11px; color: #8e887e; horizontal-stretch: 1; } Text { text: root.lufs-m-text; font-family: TactusTheme.font-mono; font-size: 14px; font-weight: 600; color: #eae6de; } }
-                                            HorizontalLayout { Text { text: "LUFS-S"; font-size: 11px; color: #8e887e; horizontal-stretch: 1; } Text { text: root.lufs-s-text; font-family: TactusTheme.font-mono; font-size: 14px; font-weight: 600; color: #eae6de; } }
-                                            HorizontalLayout { Text { text: "LUFS-I"; font-size: 11px; color: #8e887e; horizontal-stretch: 1; } Text { text: root.lufs-i-text; font-family: TactusTheme.font-mono; font-size: 14px; font-weight: 600; color: #eae6de; } }
+                                            spacing: 7px;
+                                            HorizontalLayout { Text { text: "LUFS-M"; font-size: 11px; color: #8e887e; horizontal-stretch: 1; } Text { text: root.lufs-m-text; font-family: TactusTheme.font-mono; font-size: 13.5px; font-weight: 600; color: #eae6de; } }
+                                            HorizontalLayout { Text { text: "LUFS-S"; font-size: 11px; color: #8e887e; horizontal-stretch: 1; } Text { text: root.lufs-s-text; font-family: TactusTheme.font-mono; font-size: 13.5px; font-weight: 600; color: #eae6de; } }
+                                            HorizontalLayout { Text { text: "LUFS-I"; font-size: 11px; color: #8e887e; horizontal-stretch: 1; } Text { text: root.lufs-i-text; font-family: TactusTheme.font-mono; font-size: 13.5px; font-weight: 600; color: #eae6de; } }
                                         }
                                         Rectangle {
-                                            height: 24px;
-                                            border-radius: 5px;
-                                            background: #2b1a14;
-                                            border-width: 1px;
-                                            border-color: #6b2f19;
-                                            Text { text: "Plafond : −1,0 dBTP"; font-family: TactusTheme.font-mono; font-size: 10px; color: #e57a52; horizontal-alignment: center; vertical-alignment: center; }
+                                            height: 24px; border-radius: 5px; background: #2b1a14; border-width: 1px; border-color: #6b2f19;
+                                            Text { text: "Plafond : −1,0 dBTP"; font-family: TactusTheme.font-mono; font-size: 9.5px; color: #e57a52; horizontal-alignment: center; vertical-alignment: center; }
                                         }
                                     }
                                 }
@@ -1545,143 +1521,153 @@ export component OutilsWindow inherits Window {
                     }
                 }
 
-                // Bottom 2 cards: Signal Generator + Field Calculators OR Phase Tester
-                if root.sub-tab != 2 : HorizontalLayout {
-                    height: 186px;
-                    spacing: 12px;
-
+                // Trousse sub-tab 0: Quick RTA & Generator + Quick Field Calcs
+                if root.sub-tab == 0 : HorizontalLayout {
+                    height: 192px; spacing: 12px;
                     Rectangle {
-                        horizontal-stretch: 1;
-                        border-radius: TactusTheme.radius-card;
-                        background: TactusTheme.bg-surface;
-                        border-width: 1px;
-                        border-color: TactusTheme.border-default;
+                        horizontal-stretch: 1; border-radius: TactusTheme.radius-card;
+                        background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
                         VerticalLayout {
-                            padding: 16px;
-                            alignment: space-between;
+                            padding: 15px; alignment: space-between;
                             HorizontalLayout {
                                 Text { text: "Générateur de signal calibré"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; }
                                 Text { text: root.gen-active ? "Actif" : "Inactif"; font-family: TactusTheme.font-mono; font-size: 11px; color: root.gen-active ? TactusTheme.status-ok : TactusTheme.text-muted; }
                             }
                             HorizontalLayout {
                                 spacing: 5px;
-                                for gname[idx] in ["Bruit rose", "Bruit blanc", "Sinus 1 kHz", "Balayage", "Impulsion Ø"] : Rectangle {
-                                    horizontal-stretch: 1;
-                                    height: 30px;
-                                    border-radius: 6px;
-                                    background: root.gen-kind == idx ? TactusTheme.text-primary : TactusTheme.bg-surface-subtle;
-                                    border-width: 1px;
-                                    border-color: root.gen-kind == idx ? TactusTheme.text-primary : TactusTheme.border-default;
-                                    Text { text: gname; font-size: 11px; font-weight: 500; color: root.gen-kind == idx ? TactusTheme.bg-surface : TactusTheme.text-primary; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
-                                    TouchArea {
-                                        clicked => {
-                                            root.gen-kind = idx;
-                                            root.gen-params-changed();
-                                        }
-                                    }
+                                for gname[idx] in ["Bruit rose", "Bruit blanc", "Sinus 1 kHz", "Balayage", "Impulsion Ø"] : Chip {
+                                    horizontal-stretch: 1; label: gname; active: root.gen-kind == idx;
+                                    clicked => { root.gen-kind = idx; root.gen-params-changed(); }
                                 }
                             }
                             HorizontalLayout {
-                                spacing: 12px;
+                                spacing: 10px;
                                 Text { text: "Niveau"; font-size: 12px; color: TactusTheme.text-muted; vertical-alignment: center; }
                                 TactusSlider {
-                                    horizontal-stretch: 1;
-                                    minimum: -60.0;
-                                    maximum: -1.0;
-                                    value <=> root.gen-level-db;
-                                    fill-color: TactusTheme.teal;
-                                    thumb-border: TactusTheme.teal;
+                                    horizontal-stretch: 1; minimum: -60.0; maximum: -1.0; value <=> root.gen-level-db;
+                                    fill-color: TactusTheme.teal; thumb-border: TactusTheme.teal;
                                     changed(_) => { root.gen-params-changed(); }
                                 }
                                 Text { text: Math.round(root.gen-level-db) + " dBFS"; font-family: TactusTheme.font-mono; font-size: 12px; font-weight: 600; color: TactusTheme.text-primary; width: 72px; horizontal-alignment: right; vertical-alignment: center; }
                             }
                             HorizontalLayout {
-                                spacing: 10px;
                                 alignment: space-between;
-                                ActionBtn {
-                                    label: root.loopback-mode ? "Mesure : Interne" : "Mesure : Entrée micro";
-                                    clicked => { root.toggle-loopback(); }
-                                }
-                                ActionBtn {
-                                    label: root.gen-active ? "Couper la sortie" : "Activer la sortie";
-                                    primary: true;
-                                    clicked => { root.toggle-gen(); }
-                                }
+                                ActionBtn { label: root.loopback-mode ? "Mesure : Interne" : "Mesure : Entrée micro"; clicked => { root.toggle-loopback(); } }
+                                ActionBtn { label: root.gen-active ? "Couper la sortie" : "Activer la sortie"; primary: true; clicked => { root.toggle-gen(); } }
                             }
                         }
                     }
-
                     Rectangle {
-                        horizontal-stretch: 1;
-                        border-radius: TactusTheme.radius-card;
-                        background: TactusTheme.bg-surface;
-                        border-width: 1px;
-                        border-color: TactusTheme.border-default;
+                        horizontal-stretch: 1; border-radius: TactusTheme.radius-card;
+                        background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
                         VerticalLayout {
-                            padding: 16px;
-                            spacing: 8px;
+                            padding: 15px; spacing: 8px;
                             HorizontalLayout {
-                                Text { text: "Calculateurs terrain"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; }
-                                Text { text: "20 °C · 343 m/s"; font-family: TactusTheme.font-mono; font-size: 11px; color: TactusTheme.text-muted; }
+                                Text { text: "Calculateurs rapides"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; }
+                                Text { text: "Voir tout ›"; font-size: 11px; color: TactusTheme.accent; vertical-alignment: center; TouchArea { clicked => { root.sub-tab = 3; } } }
                             }
                             HorizontalLayout {
-                                spacing: 10px;
-                                height: 34px;
-                                Text { text: "Délai (m)"; font-size: 12px; color: TactusTheme.text-primary; width: 92px; vertical-alignment: center; }
-                                LineEdit { width: 78px; text <=> root.calc-dist-m; edited(_) => { root.recalc-field(); } }
+                                spacing: 8px; height: 34px;
+                                Text { text: "Délai (m)"; font-size: 12px; color: TactusTheme.text-primary; width: 84px; vertical-alignment: center; }
+                                LineEdit { width: 72px; text <=> root.calc-dist-m; edited(_) => { root.recalc-field(); } }
                                 Text { text: root.calc-delay-out; font-family: TactusTheme.font-mono; font-size: 11.5px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; horizontal-alignment: right; vertical-alignment: center; }
                             }
                             Rectangle { height: 1px; background: TactusTheme.border-default; }
                             HorizontalLayout {
-                                spacing: 10px;
-                                height: 34px;
-                                Text { text: "ADAT S/MUX"; font-size: 12px; color: TactusTheme.text-primary; width: 92px; vertical-alignment: center; }
-                                Rectangle {
-                                    width: 78px; height: 28px; border-radius: 6px; border-width: 1px; border-color: TactusTheme.border-default; background: TactusTheme.bg-surface-subtle;
-                                    Text { text: root.calc-adat-sr + " Hz"; font-family: TactusTheme.font-mono; font-size: 11px; color: TactusTheme.text-primary; horizontal-alignment: center; vertical-alignment: center; }
-                                    TouchArea {
-                                        clicked => {
-                                            root.calc-adat-sr = root.calc-adat-sr == 48000 ? 96000 : 48000;
-                                            root.recalc-field();
-                                        }
-                                    }
-                                }
+                                spacing: 8px; height: 34px;
+                                Text { text: "ADAT S/MUX"; font-size: 12px; color: TactusTheme.text-primary; width: 84px; vertical-alignment: center; }
+                                Chip { label: root.calc-adat-sr + " Hz"; clicked => { root.calc-adat-sr = root.calc-adat-sr == 48000 ? 96000 : 48000; root.recalc-field(); } }
                                 Text { text: root.calc-adat-out; font-family: TactusTheme.font-mono; font-size: 11.5px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; horizontal-alignment: right; vertical-alignment: center; }
                             }
                             Rectangle { height: 1px; background: TactusTheme.border-default; }
                             HorizontalLayout {
-                                spacing: 10px;
-                                height: 34px;
-                                Text { text: "Ampli (W)"; font-size: 12px; color: TactusTheme.text-primary; width: 92px; vertical-alignment: center; }
-                                LineEdit { width: 78px; text <=> root.calc-watts; edited(_) => { root.recalc-field(); } }
+                                spacing: 8px; height: 34px;
+                                Text { text: "Ampli (W)"; font-size: 12px; color: TactusTheme.text-primary; width: 84px; vertical-alignment: center; }
+                                LineEdit { width: 72px; text <=> root.calc-watts; edited(_) => { root.recalc-field(); } }
                                 Text { text: root.calc-spl-out; font-family: TactusTheme.font-mono; font-size: 11.5px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; horizontal-alignment: right; vertical-alignment: center; }
                             }
                         }
                     }
                 }
 
+                // Trousse sub-tab 1: FULL GENERATOR (freq slider, 7 presets, channel routing, WAV24 export)
+                if root.sub-tab == 1 : Rectangle {
+                    height: 204px; border-radius: TactusTheme.radius-card;
+                    background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
+                    VerticalLayout {
+                        padding: 15px; spacing: 9px;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Text { text: "Générateur de signal calibré et export WAV24"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; vertical-alignment: center; }
+                            Text { text: root.gen-active ? "● Sortie active" : "Inactif"; font-family: TactusTheme.font-mono; font-size: 11px; color: root.gen-active ? TactusTheme.status-ok : TactusTheme.text-muted; vertical-alignment: center; }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            for gname[idx] in ["Bruit rose", "Bruit blanc", "Sinus", "Balayage log", "Impulsion Ø"] : Chip {
+                                horizontal-stretch: 1; label: gname; active: root.gen-kind == idx;
+                                clicked => { root.gen-kind = idx; root.gen-params-changed(); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text { text: "Fréquence"; font-size: 11.5px; color: TactusTheme.text-muted; width: 66px; vertical-alignment: center; }
+                            TactusSlider {
+                                horizontal-stretch: 1; minimum: 0.0; maximum: 1.0; value <=> root.gen-freq-norm;
+                                fill-color: TactusTheme.accent;
+                                changed(_) => { root.gen-params-changed(); }
+                            }
+                            Text { text: root.gen-freq-text; font-family: TactusTheme.font-mono; font-size: 11.5px; font-weight: 600; color: TactusTheme.text-primary; width: 74px; horizontal-alignment: right; vertical-alignment: center; }
+                            for fz in [
+                                { l: "63", hz: 63.0 },
+                                { l: "100", hz: 100.0 },
+                                { l: "250", hz: 250.0 },
+                                { l: "440", hz: 440.0 },
+                                { l: "1k", hz: 1000.0 },
+                                { l: "4k", hz: 4000.0 },
+                                { l: "10k", hz: 10000.0 },
+                            ] : Chip {
+                                label: fz.l;
+                                clicked => { root.gen-kind = 2; root.set-gen-freq-hz(fz.hz); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text { text: "Niveau"; font-size: 11.5px; color: TactusTheme.text-muted; width: 66px; vertical-alignment: center; }
+                            TactusSlider {
+                                horizontal-stretch: 1; minimum: -60.0; maximum: -1.0; value <=> root.gen-level-db;
+                                fill-color: TactusTheme.teal; thumb-border: TactusTheme.teal;
+                                changed(_) => { root.gen-params-changed(); }
+                            }
+                            Text { text: Math.round(root.gen-level-db) + " dBFS"; font-family: TactusTheme.font-mono; font-size: 11.5px; font-weight: 600; color: TactusTheme.text-primary; width: 74px; horizontal-alignment: right; vertical-alignment: center; }
+                            Text { text: "Routage :"; font-size: 11px; color: TactusTheme.text-muted; vertical-alignment: center; }
+                            for rt[idx] in ["Stéréo", "L seul", "R seul", "L / −R"] : Chip {
+                                label: rt; active: root.gen-route == idx; accent-style: true;
+                                clicked => { root.gen-route = idx; root.gen-params-changed(); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            ActionBtn { label: root.loopback-mode ? "Mesure : Interne" : "Mesure : Entrée micro"; clicked => { root.toggle-loopback(); } }
+                            Rectangle { horizontal-stretch: 1; }
+                            ActionBtn { label: "Exporter WAV24 (5 s)"; clicked => { root.export-gen-wav24(); } }
+                            ActionBtn { label: root.gen-active ? "Couper la sortie" : "Activer la sortie"; primary: true; clicked => { root.toggle-gen(); } }
+                        }
+                    }
+                }
+
+                // Trousse sub-tab 2: PHASE & POLARITY TESTER
                 if root.sub-tab == 2 : Rectangle {
-                    height: 186px;
-                    border-radius: TactusTheme.radius-card;
-                    background: TactusTheme.bg-surface;
-                    border-width: 1px;
-                    border-color: TactusTheme.border-default;
+                    height: 192px; border-radius: TactusTheme.radius-card;
+                    background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
                     HorizontalLayout {
-                        padding: 16px;
-                        spacing: 18px;
+                        padding: 15px; spacing: 16px;
                         Rectangle {
-                            horizontal-stretch: 1;
-                            border-radius: 8px;
-                            background: TactusTheme.optical-bg;
-                            border-width: 1px;
-                            border-color: TactusTheme.optical-divider;
-                            clip: true;
+                            horizontal-stretch: 1; border-radius: 8px;
+                            background: TactusTheme.optical-bg; border-width: 1px; border-color: TactusTheme.optical-divider; clip: true;
                             Image { width: parent.width; height: parent.height; source: root.phase-img; image-fit: fill; }
                         }
                         VerticalLayout {
-                            width: 280px;
-                            alignment: space-between;
-                            spacing: 8px;
+                            width: 310px; alignment: space-between; spacing: 7px;
                             Text { text: "Testeur de phase et polarité"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; }
                             HorizontalLayout {
                                 Text { text: "Corrélation L/R"; font-size: 12px; color: TactusTheme.text-secondary; horizontal-stretch: 1; }
@@ -1689,13 +1675,101 @@ export component OutilsWindow inherits Window {
                             }
                             HorizontalLayout {
                                 Text { text: "Équilibre"; font-size: 12px; color: TactusTheme.text-secondary; horizontal-stretch: 1; }
-                                Text { text: root.phase-bal-text; font-family: TactusTheme.font-mono; font-size: 12.5px; color: TactusTheme.text-primary; }
+                                Text { text: root.phase-bal-text; font-family: TactusTheme.font-mono; font-size: 12px; color: TactusTheme.text-primary; }
                             }
-                            ActionBtn {
-                                label: "Envoyer Impulsion Ø";
-                                primary: true;
-                                clicked => { root.send-polarity-pulse(); }
+                            Text { text: root.phase-polarity-text; font-family: TactusTheme.font-mono; font-size: 11.5px; font-weight: 600; color: root.phase-invert-r ? TactusTheme.accent : TactusTheme.status-ok; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                ActionBtn { label: root.phase-invert-r ? "Ø R : Inversé" : "Inverser R (Ø)"; compact: true; clicked => { root.toggle-phase-invert(); } }
+                                ActionBtn { label: "Envoyer Impulsion Ø"; primary: true; compact: true; clicked => { root.send-polarity-pulse(); } }
                             }
+                        }
+                    }
+                }
+
+                // Trousse sub-tab 3: FULL ACOUSTIC & ELECTRICAL CALCULATORS WORKBENCH
+                if root.sub-tab == 3 : HorizontalLayout {
+                    vertical-stretch: 1; spacing: 14px;
+                    // Left card: Room Axial Modes + Temperature-compensated Delay
+                    Rectangle {
+                        min-width: 0px; horizontal-stretch: 1; border-radius: TactusTheme.radius-card;
+                        background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
+                        clip: true;
+                        VerticalLayout {
+                            padding: 16px; spacing: 11px;
+                            Text { text: "Modes axiaux de salle (L × l × H)"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                VerticalLayout { min-width: 0px; horizontal-stretch: 1; spacing: 3px; Text { text: "Longueur (m)"; font-size: 11px; color: TactusTheme.text-muted; } LineEdit { min-width: 0px; text <=> root.calc-room-l; edited(_) => { root.recalc-field(); } } }
+                                VerticalLayout { min-width: 0px; horizontal-stretch: 1; spacing: 3px; Text { text: "Largeur (m)"; font-size: 11px; color: TactusTheme.text-muted; } LineEdit { min-width: 0px; text <=> root.calc-room-w; edited(_) => { root.recalc-field(); } } }
+                                VerticalLayout { min-width: 0px; horizontal-stretch: 1; spacing: 3px; Text { text: "Hauteur (m)"; font-size: 11px; color: TactusTheme.text-muted; } LineEdit { min-width: 0px; text <=> root.calc-room-h; edited(_) => { root.recalc-field(); } } }
+                            }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                MetricCard { width: 106px; label: "Volume"; value: root.calc-room-vol; value-font-size: 15px; }
+                                MetricCard { horizontal-stretch: 1; label: "1ers modes axiaux (f1)"; value: root.calc-room-modes; value-font-size: 13px; }
+                            }
+                            Rectangle {
+                                height: 38px; border-radius: 7px; background: TactusTheme.optical-bg; border-width: 1px; border-color: TactusTheme.optical-divider;
+                                Text { x: 12px; width: parent.width - 24px; text: root.calc-room-rt60; font-family: TactusTheme.font-mono; font-size: 11.5px; color: TactusTheme.optical-text; vertical-alignment: center; overflow: elide; }
+                            }
+                            Rectangle { height: 1px; background: TactusTheme.border-default; }
+                            Text { text: "Délai acoustique et filtre en peigne"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                VerticalLayout { min-width: 0px; horizontal-stretch: 1; spacing: 3px; Text { text: "Distance (m)"; font-size: 11px; color: TactusTheme.text-muted; } LineEdit { min-width: 0px; text <=> root.calc-dist-m; edited(_) => { root.recalc-field(); } } }
+                                VerticalLayout { min-width: 0px; horizontal-stretch: 1; spacing: 3px; Text { text: "Température (°C)"; font-size: 11px; color: TactusTheme.text-muted; } LineEdit { min-width: 0px; text <=> root.calc-temp-c; edited(_) => { root.recalc-field(); } } }
+                            }
+                            MetricCard { label: "Temps d'alignement (48 kHz)"; value: root.calc-delay-out; value-color: TactusTheme.accent; value-font-size: 16px; }
+                            Text { text: root.calc-comb-out; font-family: TactusTheme.font-mono; font-size: 11.5px; color: TactusTheme.text-secondary; }
+                            Rectangle { vertical-stretch: 1; }
+                        }
+                    }
+
+                    // Right card: Speaker/Amp Headroom + dBu/dBV/Vrms + ADAT S/MUX
+                    Rectangle {
+                        min-width: 0px; horizontal-stretch: 1; border-radius: TactusTheme.radius-card;
+                        background: TactusTheme.bg-surface; border-width: 1px; border-color: TactusTheme.border-default;
+                        clip: true;
+                        VerticalLayout {
+                            padding: 16px; spacing: 11px;
+                            Text { text: "Marge ampli et enceinte"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                VerticalLayout { min-width: 0px; horizontal-stretch: 1; spacing: 3px; Text { text: "Puissance (W)"; font-size: 11px; color: TactusTheme.text-muted; } LineEdit { min-width: 0px; text <=> root.calc-watts; edited(_) => { root.recalc-field(); } } }
+                                VerticalLayout { min-width: 0px; horizontal-stretch: 1; spacing: 3px; Text { text: "Impéd. (Ω)"; font-size: 11px; color: TactusTheme.text-muted; } LineEdit { min-width: 0px; text <=> root.calc-ohms; edited(_) => { root.recalc-field(); } } }
+                                VerticalLayout { min-width: 0px; horizontal-stretch: 1; spacing: 3px; Text { text: "Sens. 1W/1m"; font-size: 11px; color: TactusTheme.text-muted; } LineEdit { min-width: 0px; text <=> root.calc-sens; edited(_) => { root.recalc-field(); } } }
+                            }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                MetricCard { horizontal-stretch: 1; label: "Niveau crête @ 1 m"; value: root.calc-spl-out; value-font-size: 14.5px; }
+                                MetricCard { horizontal-stretch: 1; label: "Niveau à distance"; value: root.calc-spl-dist-out; value-font-size: 14.5px; }
+                            }
+                            Text { text: "Sortie ampli : " + root.calc-elec-out; font-family: TactusTheme.font-mono; font-size: 11.5px; color: TactusTheme.text-secondary; }
+                            Rectangle { height: 1px; background: TactusTheme.border-default; }
+                            Text { text: "Convertisseur de niveau (dBu ↔ dBV ↔ Vrms)"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                VerticalLayout { width: 100px; spacing: 3px; Text { text: "Niveau (dBu)"; font-size: 11px; color: TactusTheme.text-muted; } LineEdit { min-width: 0px; text <=> root.calc-dbu; edited(_) => { root.recalc-field(); } } }
+                                MetricCard { horizontal-stretch: 1; label: "Équivalence"; value: root.calc-dbu-out; value-font-size: 14.5px; }
+                            }
+                            Rectangle { height: 1px; background: TactusTheme.border-default; }
+                            Text { text: "Budget fibre optique ADAT / S-MUX"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; }
+                            HorizontalLayout {
+                                spacing: 5px;
+                                for sr_v in [48000, 96000, 192000] : Chip {
+                                    label: (sr_v / 1000) + " kHz"; active: root.calc-adat-sr == sr_v;
+                                    clicked => { root.calc-adat-sr = sr_v; root.recalc-field(); }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                Text { text: "Fibres :"; font-size: 10.5px; color: TactusTheme.text-muted; vertical-alignment: center; }
+                                for fb in [1, 2, 4] : Chip {
+                                    min-width: 28px; label: fb + ""; active: root.calc-adat-fibers == fb; accent-style: true;
+                                    clicked => { root.calc-adat-fibers = fb; root.recalc-field(); }
+                                }
+                            }
+                            Text { text: root.calc-adat-out; font-family: TactusTheme.font-mono; font-size: 12.5px; font-weight: 600; color: TactusTheme.accent; }
+                            Rectangle { vertical-stretch: 1; }
                         }
                     }
                 }
@@ -1703,28 +1777,12 @@ export component OutilsWindow inherits Window {
 
             // === BOTTOM STATUS BAR ===
             Rectangle {
-                height: 36px;
-                background: TactusTheme.bg-rail;
+                height: 36px; background: TactusTheme.bg-rail;
                 Rectangle { y: 0px; height: 1px; background: TactusTheme.border-default; }
                 HorizontalLayout {
-                    padding-left: 26px;
-                    padding-right: 26px;
-                    alignment: space-between;
-                    Text {
-                        text: "● " + root.status-left;
-                        font-family: TactusTheme.font-mono;
-                        font-size: 11px;
-                        color: TactusTheme.text-muted;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    Text {
-                        text: root.status-right;
-                        font-family: TactusTheme.font-mono;
-                        font-size: 11px;
-                        color: TactusTheme.text-muted;
-                        vertical-alignment: center;
-                    }
+                    padding-left: 22px; padding-right: 22px; alignment: space-between;
+                    Text { text: "● " + root.status-left; font-family: TactusTheme.font-mono; font-size: 11px; color: TactusTheme.text-muted; vertical-alignment: center; overflow: elide; }
+                    Text { text: root.status-right; font-family: TactusTheme.font-mono; font-size: 11px; color: TactusTheme.text-muted; vertical-alignment: center; }
                 }
             }
         }

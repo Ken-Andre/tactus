@@ -345,16 +345,20 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     win.show()?;
-    if let Some((wl, wt, ww, wh)) = primary_work_area() {
-        let scale = win.window().scale_factor().max(1.0);
-        let sz = win.window().size();
-        // Slint may report uninitialized/min size right after show(); floor with scaled preferred outer size.
-        let win_w = (sz.width as i32).max((456.0 * scale).round() as i32);
-        let win_h = (sz.height as i32).max((678.0 * scale).round() as i32);
-        let x = wl + ((ww - win_w) / 2).max(16);
-        let y = wt + ((wh - win_h) / 2).max(16);
-        win.window().set_position(slint::PhysicalPosition::new(x, y));
-    }
+    let w_pos = win.as_weak();
+    Timer::single_shot(Duration::from_millis(45), move || {
+        if let Some(w) = w_pos.upgrade() {
+            if let Some((wl, wt, ww, wh)) = primary_work_area() {
+                let scale = w.window().scale_factor().max(1.0);
+                let sz = w.window().size();
+                let win_w = (sz.width as i32).max((456.0 * scale).round() as i32);
+                let win_h = (sz.height as i32).max((678.0 * scale).round() as i32);
+                let x = wl + ((ww - win_w) / 2).max(16);
+                let y = wt + ((wh - win_h) / 2).max(16);
+                w.window().set_position(slint::PhysicalPosition::new(x, y));
+            }
+        }
+    });
     slint::run_event_loop()?;
     win.hide()
 }

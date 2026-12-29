@@ -43,6 +43,15 @@ impl YinPitchDetector {
     }
 
     pub fn detect(&mut self, samples: &[f32], threshold: f32) -> Option<PitchResult> {
+        self.detect_with_ref(samples, threshold, 440.0)
+    }
+
+    pub fn detect_with_ref(
+        &mut self,
+        samples: &[f32],
+        threshold: f32,
+        a4_hz: f32,
+    ) -> Option<PitchResult> {
         let needed = self.max_tau * 2;
         if samples.len() < needed {
             return None;
@@ -104,13 +113,18 @@ impl YinPitchDetector {
         };
 
         let freq = self.sample_rate / refined.max(1.0);
-        Some(freq_to_note(freq, conf))
+        Some(freq_to_note_with_ref(freq, conf, a4_hz))
     }
 }
 
 pub fn freq_to_note(freq_hz: f32, confidence: f32) -> PitchResult {
+    freq_to_note_with_ref(freq_hz, confidence, 440.0)
+}
+
+pub fn freq_to_note_with_ref(freq_hz: f32, confidence: f32, a4_hz: f32) -> PitchResult {
     let f = freq_hz.clamp(20.0, 12_000.0);
-    let midi_f = 69.0 + 12.0 * (f / 440.0).log2();
+    let ref_hz = a4_hz.clamp(415.0, 466.0);
+    let midi_f = 69.0 + 12.0 * (f / ref_hz).log2();
     let midi_round = midi_f.round() as i32;
     let cents = (midi_f - midi_round as f32) * 100.0;
     let pc = midi_round.rem_euclid(12) as usize;
@@ -218,6 +232,187 @@ pub fn analyze_voice_history(history_midi: &[(f32, f32)], update_hz: f32) -> Voi
         vibrato_depth_cents,
         stability_pct,
         detected_key_fr: format!("{} majeur", NOTE_NAMES_FR[best_key]),
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct VoiceTimbreMetrics {
+    pub spectral_centroid_hz: f32,
+    pub presence_db: f32,
+    pub hnr_db: f32,
+    pub rms_dbfs: f32,
+}
+
+pub fn midi_to_note_fr(midi: u8) -> String {
+    let pc = (midi as i32).rem_euclid(12) as usize;
+    let octave = (midi as i32 / 12) - 1;
+    format!("{}{}", NOTE_NAMES_FR[pc], octave)
+}
+
+/// Classify vocal fach and comfort zone `(low + 3 .. high - 3)` from measured MIDI bounds.
+pub fn classify_tessiture_from_midi(low_midi: u8, high_midi: u8) -> (&'static str, u8, u8) {
+    let lo = low_midi.min(high_midi);
+    let hi = low_midi.max(high_midi);
+    let mid = (lo as f32 + hi as f32) * 0.5;
+    let label = if mid < 51.0 {
+        "Basse"
+    } else if mid < 56.0 {
+        "Baryton"
+    } else if mid < 60.0 {
+        "Ténor"
+    } else if mid < 65.0 {
+        "Alto"
+    } else if mid < 69.0 {
+        "Mezzo-soprano"
+    } else {
+        "Soprano"
+    };
+    let span = hi.saturating_sub(lo);
+    let pad = if span >= 10 { 3 } else { span / 4 };
+    (label, lo.saturating_add(pad), hi.saturating_sub(pad))
+}
+
+/// Compute spectral centroid, 2–4 kHz presence ratio, autocorrelation HNR, and RMS dBFS.
+/// Intended for UI-rate analysis (~30 Hz) when the Timbre tab is active.
+pub fn analyze_voice_timbre(samples: &[f32], sample_rate: f32) -> VoiceTimbreMetrics {
+    let sr = sample_rate.max(8_000.0);
+    let n = samples.len().min(1024);
+    if n < 256 {
+        return VoiceTimbreMetrics {
+            spectral_centroid_hz: 0.0,
+            presence_db: 0.0,
+            hnr_db: 0.0,
+            rms_dbfs: -120.0,
+        };
+    }
+
+    // RMS level
+    let sum_sq: f32 = samples[..n].iter().map(|&x| x * x).sum();
+    let rms = (sum_sq / n as f32).sqrt();
+    let rms_dbfs = if rms > 1e-6 {
+        (20.0 * rms.log10()).clamp(-120.0, 0.0)
+    } else {
+        -120.0
+    };
+    if rms < 0.001 {
+        return VoiceTimbreMetrics {
+            spectral_centroid_hz: 0.0,
+            presence_db: 0.0,
+            hnr_db: 0.0,
+            rms_dbfs,
+        };
+    }
+
+    // Normalized autocorrelation HNR in [sr/1000 .. sr/65]
+    let min_lag = (sr / 1000.0).floor().max(2.0) as usize;
+    let max_lag = ((sr / 65.0).ceil() as usize).min(n / 2);
+    let win = n.saturating_sub(max_lag).max(128);
+    let mut r_max = 0.0_f32;
+    if max_lag > min_lag {
+        let mut e0 = 0.0_f32;
+        for i in 0..win {
+            e0 += samples[i] * samples[i];
+        }
+        if e0 > 1e-9 {
+            for lag in min_lag..=max_lag {
+                let mut acc = 0.0_f32;
+                let mut el = 0.0_f32;
+                for i in 0..win {
+                    let a = samples[i];
+                    let b = samples[i + lag];
+                    acc += a * b;
+                    el += b * b;
+                }
+                let denom = (e0 * el).sqrt();
+                if denom > 1e-9 {
+                    let r = acc / denom;
+                    if r > r_max {
+                        r_max = r;
+                    }
+                }
+            }
+        }
+    }
+    let r_c = r_max.clamp(0.0, 0.9999);
+    let hnr_db = (10.0 * (r_c / (1.0 - r_c).max(1e-4)).log10()).clamp(-6.0, 35.0);
+
+    // 1024-pt Hann radix-2 Cooley-Tukey FFT
+    const FFT_N: usize = 1024;
+    let mut re = [0.0_f32; FFT_N];
+    let mut im = [0.0_f32; FFT_N];
+    let copy_len = samples.len().min(FFT_N);
+    let denom_w = (copy_len.saturating_sub(1)).max(1) as f32;
+    for i in 0..copy_len {
+        let w = 0.5 * (1.0 - (std::f32::consts::TAU * i as f32 / denom_w).cos());
+        re[i] = samples[i] * w;
+    }
+
+    // Bit-reversal permutation
+    let mut j = 0usize;
+    for i in 1..FFT_N {
+        let mut bit = FFT_N >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+    let mut len = 2usize;
+    while len <= FFT_N {
+        let ang = -std::f32::consts::TAU / len as f32;
+        let wlen_r = ang.cos();
+        let wlen_i = ang.sin();
+        let half = len >> 1;
+        let mut start = 0usize;
+        while start < FFT_N {
+            let mut wr = 1.0_f32;
+            let mut wi = 0.0_f32;
+            for k in 0..half {
+                let u_r = re[start + k];
+                let u_i = im[start + k];
+                let v_r = re[start + k + half] * wr - im[start + k + half] * wi;
+                let v_i = re[start + k + half] * wi + im[start + k + half] * wr;
+                re[start + k] = u_r + v_r;
+                im[start + k] = u_i + v_i;
+                re[start + k + half] = u_r - v_r;
+                im[start + k + half] = u_i - v_i;
+                let nwr = wr * wlen_r - wi * wlen_i;
+                wi = wr * wlen_i + wi * wlen_r;
+                wr = nwr;
+            }
+            start += len;
+        }
+        len <<= 1;
+    }
+
+    let bin_hz = sr / FFT_N as f32;
+    let mut num = 0.0_f64;
+    let mut den = 0.0_f64;
+    let mut e_fund = 1e-12_f64;
+    let mut e_pres = 1e-12_f64;
+    for k in 1..(FFT_N / 2) {
+        let f = k as f32 * bin_hz;
+        let mag = (re[k] * re[k] + im[k] * im[k]).sqrt() as f64;
+        num += f as f64 * mag;
+        den += mag;
+        if (100.0..=800.0).contains(&f) {
+            e_fund += mag * mag;
+        } else if (2000.0..=4000.0).contains(&f) {
+            e_pres += mag * mag;
+        }
+    }
+    let spectral_centroid_hz = if den > 1e-9 { (num / den) as f32 } else { 0.0 };
+    let presence_db = (10.0 * (e_pres / e_fund).log10()).clamp(-60.0, 24.0) as f32;
+
+    VoiceTimbreMetrics {
+        spectral_centroid_hz,
+        presence_db,
+        hnr_db,
+        rms_dbfs,
     }
 }
 

@@ -31,23 +31,27 @@ pub fn run_self_test(out_dir: &Path) -> Result<(), String> {
     write_wav24_stereo(&out_dir.join("sine_1000.wav"), &sine_l, &sine_l, sr)?;
 
     // 2. Pink noise (-18 dBFS)
+    lim.reset();
     gen.configure(SignalKind::PinkNoise, 1000.0, -18.0);
     let pink_l: Vec<f32> = (0..sr * 2).map(|_| { let s = gen.next_sample(); lim.process_stereo(s, s).0 }).collect();
     write_wav24_stereo(&out_dir.join("pink_noise.wav"), &pink_l, &pink_l, sr)?;
 
     // 3. Metronome 6/8 at 96 BPM (4 seconds)
+    lim.reset();
     let mut met = MetronomeEngine::new(srf);
     met.configure_full(true, 96.0, TimeSignature::SixEight, Subdivision::Quarter);
     let met_l: Vec<f32> = (0..sr * 4).map(|_| { let s = met.next_sample(); lim.process_stereo(s, s).0 }).collect();
     write_wav24_stereo(&out_dir.join("metronome_6_8_96bpm.wav"), &met_l, &met_l, sr)?;
 
     // 4. Drone Ré2 (73.42 Hz)
+    lim.reset();
     let mut drone = DroneSynth::new(srf);
     drone.configure(true, 73.42);
     let dr_l: Vec<f32> = (0..sr * 2).map(|_| { let s = drone.next_sample(); lim.process_stereo(s, s).0 }).collect();
     write_wav24_stereo(&out_dir.join("drone_re2.wav"), &dr_l, &dr_l, sr)?;
 
     // 5. Vocalise Arpège majeur (Do3..Do4)
+    lim.reset();
     let mut voc = VocalisePlayer::new(srf);
     voc.start(2, 48.0, 60.0);
     let voc_l: Vec<f32> = (0..(srf * 6.5) as usize).map(|_| { let s = voc.next_sample(); lim.process_stereo(s, s).0 }).collect();

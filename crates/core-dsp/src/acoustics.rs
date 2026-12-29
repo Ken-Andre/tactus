@@ -52,16 +52,37 @@ pub fn speaker_headroom(
     }
 }
 
+pub fn speed_of_sound_c(temp_c: f32) -> f32 {
+    331.3 + 0.606 * temp_c.clamp(-20.0, 50.0)
+}
+
 pub fn delay_from_distance_m(distance_m: f32, sample_rate: u32) -> DelayResult {
+    delay_from_distance_temp(distance_m, 20.0, sample_rate)
+}
+
+pub fn delay_from_distance_temp(distance_m: f32, temp_c: f32, sample_rate: u32) -> DelayResult {
+    let c = speed_of_sound_c(temp_c);
     let d = distance_m.max(0.0);
-    let delay_ms = (d / SPEED_OF_SOUND_M_S) * 1000.0;
+    let delay_ms = (d / c) * 1000.0;
     let delay_samples = ((delay_ms * 0.001) * sample_rate.max(8_000) as f32).round() as u32;
-    let first_comb_null_hz = SPEED_OF_SOUND_M_S / (2.0 * d.max(0.1));
+    let first_comb_null_hz = c / (2.0 * d.max(0.1));
     DelayResult {
         delay_ms,
         delay_samples,
         first_comb_null_hz,
     }
+}
+
+pub fn dbu_to_vrms(dbu: f32) -> f32 {
+    0.774_596_7 * 10.0_f32.powf(dbu.clamp(-100.0, 40.0) / 20.0)
+}
+
+pub fn dbu_to_dbv(dbu: f32) -> f32 {
+    dbu - 2.218_487_5
+}
+
+pub fn speaker_current_amps(watts: f32, impedance_ohm: f32) -> f32 {
+    (watts.max(0.0) / impedance_ohm.max(1.0)).sqrt()
 }
 
 pub fn adat_capacity(sample_rate: u32, fiber_count: u32) -> AdatBudget {

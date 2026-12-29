@@ -236,3 +236,90 @@ fn pink_noise_calibrated_peak() {
         "expected pink noise peak in [-22.5, -18.5] dBFS, got {peak_db:.2} dBFS"
     );
 }
+
+#[test]
+fn voice_timbre_metrics_sine_vs_noise() {
+    let sr = 48_000.0;
+    let sine: Vec<f32> = (0..1024).map(|i| (i as f32 * 1000.0 * TAU / sr).sin() * 0.5).collect();
+    let mut rng = 0x9E37_79B9_u32;
+    let noise: Vec<f32> = (0..1024)
+        .map(|_| {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            ((rng as f32 / u32::MAX as f32) * 2.0 - 1.0) * 0.3
+        })
+        .collect();
+    let ms = crate::analysis::analyze_voice_timbre(&sine, sr);
+    let mn = crate::analysis::analyze_voice_timbre(&noise, sr);
+    assert!(ms.hnr_db > mn.hnr_db + 10.0, "sine HNR {} vs noise HNR {}", ms.hnr_db, mn.hnr_db);
+    assert!((ms.spectral_centroid_hz - 1000.0).abs() < 120.0, "got {} Hz", ms.spectral_centroid_hz);
+}
+
+#[test]
+fn tuner_a4_reference_432_vs_440() {
+    let sr = 48_000.0;
+    let buf: Vec<f32> = (0..4096).map(|i| (i as f32 * 432.0 * TAU / sr).sin() * 0.5).collect();
+    let mut det = YinPitchDetector::new(sr);
+    let r432 = det.detect_with_ref(&buf, 0.12, 432.0).expect("432 Hz @ 432");
+    let r440 = det.detect_with_ref(&buf, 0.12, 440.0).expect("432 Hz @ 440");
+    assert!(r432.cents_off.abs() < 1.5, "got {} cents", r432.cents_off);
+    assert!((r440.cents_off - (-31.77)).abs() < 1.5, "got {} cents", r440.cents_off);
+}
+
+#[test]
+fn metronome_custom_accents_and_speed_trainer() {
+    let sr = 48_000.0;
+    assert_eq!(TimeSignature::from_index(4).beats_per_bar(), 5);
+    assert_eq!(TimeSignature::from_index(5).beats_per_bar(), 7);
+    let mut met = MetronomeEngine::new(sr);
+    met.configure_full(true, 120.0, TimeSignature::FourFour, Subdivision::Quarter);
+    met.set_beat_accents([3, 0, 2, 1, 1, 1, 1, 1]);
+    met.set_trainer(true, 5.0, 1, 140.0, 1, 1);
+    // 1 bar at 120 BPM 4/4 = 2 seconds = 96,000 samples -> advance 2.5 seconds
+    for _ in 0..(sr * 2.5) as usize {
+        let _ = met.next_sample();
+    }
+    assert!(met.current_bar() >= 2, "bar {}", met.current_bar());
+    assert!((met.current_bpm() - 125.0).abs() < 0.1, "bpm {}", met.current_bpm());
+    assert!(met.is_gap_muted());
+}
+
+#[test]
+fn signal_generator_routing_and_freq() {
+    let mut g = SignalGenerator::new(48_000.0);
+    g.configure(SignalKind::Sine, 440.0, -6.0);
+    g.set_route(crate::generator::ChannelRoute::LeftOnly);
+    let (_, r0) = g.next_stereo();
+    assert_eq!(r0, 0.0);
+    g.set_route(crate::generator::ChannelRoute::RightOnly);
+    let (l1, _) = g.next_stereo();
+    assert_eq!(l1, 0.0);
+    g.set_route(crate::generator::ChannelRoute::InvertRight);
+    let (l2, r2) = g.next_stereo();
+    assert!((l2 + r2).abs() < 1e-6);
+}
+
+#[test]
+fn vocalise_all_8_programs_finite() {
+    let mut voc = crate::generator::VocalisePlayer::new(48_000.0);
+    for prog in 0..8 {
+        voc.start_with_options(prog, 48.0, 60.0, 110.0, false);
+        let mut pk = 0.0_f32;
+        for _ in 0..24_000 {
+            let s = voc.next_sample();
+            assert!(s.is_finite());
+            pk = pk.max(s.abs());
+        }
+        assert!(pk > 0.05, "program {prog} silent");
+    }
+}
+
+#[test]
+fn room_modes_and_dbu_conversion() {
+    let m = crate::acoustics::room_axial_modes(10.0, 6.0, 3.5);
+    assert!((m.volume_m3 - 210.0).abs() < 0.1);
+    assert!((m.length_mode1_hz - 17.15).abs() < 0.2);
+    assert!((crate::acoustics::speed_of_sound_c(20.0) - 343.42).abs() < 0.1);
+    assert!((crate::acoustics::dbu_to_vrms(0.0) - 0.7746).abs() < 0.001);
+}

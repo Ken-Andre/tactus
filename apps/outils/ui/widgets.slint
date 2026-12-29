@@ -1,0 +1,288 @@
+import { TactusTheme } from "../../../crates/core-ui/ui/tokens.slint";
+
+export struct ChordCell {
+    bar: string,
+    symbol: string,
+    degree: string,
+    active: bool,
+}
+
+export struct StemRow {
+    name: string,
+    db-text: string,
+    level: float,
+    solo: bool,
+    mute: bool,
+    swatch: color,
+}
+
+export struct CacheRow {
+    hash: string,
+    title: string,
+    meta: string,
+    size-text: string,
+}
+
+export struct LeadSheetRow {
+    bar: string,
+    symbol: string,
+    capo-symbol: string,
+    degree: string,
+    guitar: string,
+    notes: string,
+}
+
+export struct StringBtnData {
+    label: string,
+    hz-text: string,
+    freq: float,
+    active: bool,
+}
+
+export struct DiatonicChordData {
+    numeral: string,
+    symbol: string,
+    idx: int,
+}
+
+export struct ProgRowData {
+    name: string,
+    numerals: string,
+    chords-text: string,
+    idx: int,
+}
+
+export struct BeatPadData {
+    label: string,
+    level: int, // 0=Muet, 1=Normal, 2=Moyen, 3=Fort
+}
+
+export component TactusSlider inherits Rectangle {
+    in-out property <float> value: 0.5;
+    in property <float> minimum: 0.0;
+    in property <float> maximum: 1.0;
+    in property <color> fill-color: TactusTheme.accent;
+    in property <color> track-color: TactusTheme.bg-track;
+    in property <color> thumb-color: #ffffff;
+    in property <color> thumb-border: TactusTheme.accent;
+    callback changed(float);
+
+    height: 20px;
+    min-width: 48px;
+    background: transparent;
+
+    property <float> norm: clamp((root.value - root.minimum) / max(0.0001, root.maximum - root.minimum), 0.0, 1.0);
+
+    Rectangle {
+        y: (parent.height - 4px) / 2;
+        height: 4px;
+        border-radius: 2px;
+        background: root.track-color;
+
+        Rectangle {
+            x: 0px;
+            width: parent.width * root.norm;
+            height: 4px;
+            border-radius: 2px;
+            background: root.fill-color;
+        }
+    }
+
+    Rectangle {
+        x: clamp(root.width * root.norm - 6px, 0px, max(0px, root.width - 12px));
+        y: (parent.height - 12px) / 2;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: root.thumb-color;
+        border-width: 1.5px;
+        border-color: root.thumb-border;
+    }
+
+    TouchArea {
+        function update(mx: length) {
+            let frac = clamp(mx / max(1px, root.width), 0.0, 1.0);
+            root.value = root.minimum + frac * (root.maximum - root.minimum);
+            root.changed(root.value);
+        }
+        clicked => { update(self.mouse-x); }
+        moved => {
+            if (self.pressed) {
+                update(self.mouse-x);
+            }
+        }
+    }
+}
+
+export component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    in property <image> icon;
+    in property <image> icon-active;
+    callback clicked();
+
+    height: 38px;
+    border-radius: 6px;
+    background: root.active ? TactusTheme.bg-nav-active : (ta.has-hover ? TactusTheme.bg-track : transparent);
+
+    if root.active : Rectangle {
+        x: 0px;
+        y: 8px;
+        width: 3px;
+        height: 22px;
+        border-radius: 1.5px;
+        background: TactusTheme.accent;
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 10px;
+        alignment: start;
+
+        Image {
+            source: root.active ? root.icon-active : root.icon;
+            width: 16px;
+            height: 16px;
+            y: (parent.height - 16px) / 2;
+        }
+        Text {
+            text: root.label;
+            font-size: 13px;
+            font-weight: root.active ? 600 : 400;
+            color: root.active ? TactusTheme.text-primary : TactusTheme.text-secondary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component SubTab inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+
+    height: 30px;
+    min-width: 78px;
+    border-radius: 6px;
+    background: root.active ? TactusTheme.bg-surface : transparent;
+    border-width: root.active ? 1px : 0px;
+    border-color: TactusTheme.border-default;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Text {
+            text: root.label;
+            font-size: 12.5px;
+            font-weight: root.active ? 600 : 500;
+            color: root.active ? TactusTheme.text-primary : TactusTheme.text-secondary;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+export component ActionBtn inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> compact: false;
+    callback clicked();
+
+    height: root.compact ? 26px : 30px;
+    min-width: root.compact ? 52px : 72px;
+    border-radius: 6px;
+    background: root.primary
+        ? (ta.has-hover ? TactusTheme.accent-hover : TactusTheme.accent)
+        : (ta.has-hover ? TactusTheme.bg-surface-subtle : TactusTheme.bg-surface);
+    border-width: 1px;
+    border-color: root.primary ? TactusTheme.accent-hover : TactusTheme.border-strong;
+
+    HorizontalLayout {
+        padding-left: root.compact ? 9px : 12px;
+        padding-right: root.compact ? 9px : 12px;
+        Text {
+            text: root.label;
+            font-size: root.compact ? 11px : 12px;
+            font-weight: root.primary ? 600 : 500;
+            color: root.primary ? #ffffff : TactusTheme.text-primary;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component Chip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> accent-style: false;
+    callback clicked();
+
+    height: 26px;
+    min-width: 34px;
+    border-radius: 6px;
+    background: root.active
+        ? (root.accent-style ? TactusTheme.accent-tint : TactusTheme.text-primary)
+        : (ta.has-hover ? TactusTheme.bg-track : TactusTheme.bg-surface-subtle);
+    border-width: 1px;
+    border-color: root.active
+        ? (root.accent-style ? TactusTheme.accent : TactusTheme.text-primary)
+        : TactusTheme.border-default;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Text {
+            text: root.label;
+            font-size: 11px;
+            font-weight: root.active ? 600 : 400;
+            color: root.active
+                ? (root.accent-style ? TactusTheme.accent : TactusTheme.bg-surface)
+                : TactusTheme.text-primary;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component MetricCard inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <string> unit: "";
+    in property <color> value-color: TactusTheme.text-primary;
+    in property <length> value-font-size: 16px;
+
+    min-width: 0px;
+    border-radius: 8px;
+    background: TactusTheme.bg-surface-subtle;
+    border-width: 1px;
+    border-color: TactusTheme.border-default;
+
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: root.label;
+            font-size: 10.5px;
+            color: TactusTheme.text-muted;
+            overflow: elide;
+        }
+        Text {
+            text: root.unit == "" ? root.value : (root.value + " " + root.unit);
+            font-family: TactusTheme.font-mono;
+            font-size: root.value-font-size;
+            font-weight: 600;
+            color: root.value-color;
+            overflow: elide;
+        }
+    }
+}
