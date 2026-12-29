@@ -1,0 +1,879 @@
+import { ScrollView, LineEdit } from "std-widgets.slint";
+import { TactusTheme } from "../../../crates/core-ui/ui/tokens.slint";
+
+import "../../../assets-bundled/fonts/IBMPlexSans-Regular.ttf";
+import "../../../assets-bundled/fonts/IBMPlexSans-Medium.ttf";
+import "../../../assets-bundled/fonts/IBMPlexSans-SemiBold.ttf";
+import "../../../assets-bundled/fonts/IBMPlexMono-Regular.ttf";
+import "../../../assets-bundled/fonts/IBMPlexMono-SemiBold.ttf";
+
+export struct AppRowData {
+    id: string,
+    name: string,
+    meta: string,
+    description: string,
+    installed: bool,
+    running: bool,
+    has-update: bool,
+    icon: image,
+}
+
+export struct PackRowData {
+    id: string,
+    name: string,
+    summary: string,
+    size-label: string,
+    status-label: string,
+    installed: bool,
+}
+
+component AppRow inherits Rectangle {
+    in property <AppRowData> item;
+    in property <bool> show-divider: true;
+    callback launch();
+    callback open-kebab(length);
+    callback action-install();
+
+    height: 58px;
+    background: row-touch.has-hover ? TactusTheme.bg-surface-subtle : transparent;
+
+    row-touch := TouchArea {
+        clicked => {
+            if (root.item.installed) {
+                root.launch();
+            } else {
+                root.action-install();
+            }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        spacing: 12px;
+
+        // Squircle app icon + live running green dot
+        Rectangle {
+            width: 36px;
+            height: 36px;
+            y: (parent.height - 36px) / 2;
+
+            Image {
+                source: root.item.icon;
+                width: 36px;
+                height: 36px;
+            }
+
+            if root.item.running : Rectangle {
+                x: 26px;
+                y: 26px;
+                width: 11px;
+                height: 11px;
+                border-radius: 5.5px;
+                background: TactusTheme.status-ok;
+                border-width: 2px;
+                border-color: TactusTheme.bg-surface;
+            }
+        }
+
+        // Title + version/size or 1-line summary
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+
+            Text {
+                text: root.item.name;
+                font-family: TactusTheme.font-sans;
+                font-size: 13.5px;
+                font-weight: 600;
+                color: TactusTheme.text-primary;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.installed ? root.item.meta : root.item.description;
+                font-family: root.item.installed ? TactusTheme.font-mono : TactusTheme.font-sans;
+                font-size: root.item.installed ? 11px : 11.5px;
+                color: TactusTheme.text-muted;
+                overflow: elide;
+            }
+        }
+
+        // Right-side quiet kebab for installed apps, crisp Installer button for available apps
+        if root.item.installed : Rectangle {
+            width: 28px;
+            height: 28px;
+            y: (parent.height - 28px) / 2;
+            border-radius: 6px;
+            background: kb-touch.has-hover ? TactusTheme.bg-track : transparent;
+
+            Image {
+                source: @image-url("../../../assets-bundled/icons/icon_kebab.svg");
+                width: 16px;
+                height: 16px;
+                x: 6px;
+                y: 6px;
+            }
+
+            kb-touch := TouchArea {
+                clicked => {
+                    root.open-kebab(root.absolute-position.y);
+                }
+            }
+        }
+
+        if !root.item.installed : Rectangle {
+            width: 76px;
+            height: 28px;
+            y: (parent.height - 28px) / 2;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: inst-touch.has-hover ? TactusTheme.accent : TactusTheme.border-strong;
+            background: inst-touch.has-hover ? TactusTheme.accent-tint : TactusTheme.bg-surface;
+
+            Text {
+                text: "Installer";
+                font-family: TactusTheme.font-sans;
+                font-size: 12px;
+                font-weight: 500;
+                color: inst-touch.has-hover ? TactusTheme.accent : TactusTheme.text-primary;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            inst-touch := TouchArea {
+                clicked => { root.action-install(); }
+            }
+        }
+    }
+
+    if root.show-divider : Rectangle {
+        x: 14px;
+        y: parent.height - 1px;
+        width: parent.width - 28px;
+        height: 1px;
+        background: TactusTheme.border-default;
+    }
+}
+
+export component ToolboxWindow inherits Window {
+    title: "Tactus Toolbox";
+    preferred-width: 440px;
+    preferred-height: 740px;
+    min-width: 380px;
+    min-height: 560px;
+    background: TactusTheme.bg-canvas;
+    default-font-family: TactusTheme.font-sans;
+
+    in-out property <bool> dark-mode <=> TactusTheme.dark;
+    in-out property <int> active-tab: 0;       // 0=Applications, 1=Packs
+    in-out property <bool> show-settings: false;
+    in-out property <bool> show-search: false;
+    in-out property <string> search-query: "";
+    in-out property <bool> show-onboarding: true;
+    in-out property <int> theme-choice: 0;     // 0=Clair, 1=Auto, 2=Sombre
+    in-out property <bool> reduced-motion: false;
+    in-out property <bool> avail-expanded: true;
+    in-out property <string> status-banner: "";
+    in-out property <string> footer-text: "0 application ouverte · 0 Mo utilisés";
+    in-out property <string> sys-mem-text: "";
+
+    in-out property <bool> kebab-open: false;
+    in-out property <length> kebab-y: 180px;
+    in-out property <string> kebab-app-id: "";
+
+    in property <[AppRowData]> installed-apps: [];
+    in property <[AppRowData]> available-apps: [];
+    in property <[PackRowData]> packs: [];
+
+    callback launch-app(string);
+    callback install-app(string);
+    callback kebab-action(string, string);
+    callback set-theme-choice(int);
+    callback toggle-reduced-motion();
+    callback dismiss-onboarding();
+    callback filter-changed(string);
+
+    VerticalLayout {
+        spacing: 0px;
+
+        // Top Header (compact calm portrait bar)
+        Rectangle {
+            height: 56px;
+            background: TactusTheme.bg-canvas;
+
+            HorizontalLayout {
+                padding-left: 18px;
+                padding-right: 16px;
+                spacing: 10px;
+
+                Image {
+                    source: TactusTheme.dark
+                        ? @image-url("../../../assets-bundled/icons/tactus_mark_dark.svg")
+                        : @image-url("../../../assets-bundled/icons/tactus_mark.svg");
+                    width: 22px;
+                    height: 22px;
+                    y: (parent.height - 22px) / 2;
+                }
+
+                HorizontalLayout {
+                    spacing: 5px;
+                    horizontal-stretch: 1;
+                    alignment: start;
+
+                    Text {
+                        text: "Tactus";
+                        font-size: 16px;
+                        font-weight: 600;
+                        color: TactusTheme.text-primary;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: "Toolbox";
+                        font-size: 16px;
+                        font-weight: 400;
+                        color: TactusTheme.text-secondary;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    width: 30px;
+                    height: 30px;
+                    y: (parent.height - 30px) / 2;
+                    border-radius: 6px;
+                    background: set-touch.has-hover || root.show-settings ? TactusTheme.bg-track : transparent;
+
+                    Image {
+                        source: @image-url("../../../assets-bundled/icons/icon_settings.svg");
+                        width: 17px;
+                        height: 17px;
+                        x: 6.5px;
+                        y: 6.5px;
+                    }
+
+                    set-touch := TouchArea {
+                        clicked => {
+                            root.kebab-open = false;
+                            root.show-settings = !root.show-settings;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Tabs Bar: Applications 7 | Packs hors ligne | Search
+        if !root.show-settings : Rectangle {
+            height: 40px;
+            background: TactusTheme.bg-canvas;
+
+            HorizontalLayout {
+                padding-left: 18px;
+                padding-right: 16px;
+                spacing: 18px;
+
+                // Tab 0: Applications 7
+                Rectangle {
+                    width: 108px;
+                    TouchArea {
+                        clicked => { root.active-tab = 0; root.kebab-open = false; }
+                    }
+                    HorizontalLayout {
+                        spacing: 5px;
+                        alignment: start;
+                        Text {
+                            text: "Applications";
+                            font-size: 13px;
+                            font-weight: root.active-tab == 0 ? 600 : 400;
+                            color: root.active-tab == 0 ? TactusTheme.text-primary : TactusTheme.text-secondary;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: "7";
+                            font-family: TactusTheme.font-mono;
+                            font-size: 11.5px;
+                            color: TactusTheme.text-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+                    if root.active-tab == 0 : Rectangle {
+                        y: parent.height - 2px;
+                        height: 2px;
+                        background: TactusTheme.accent;
+                    }
+                }
+
+                // Tab 1: Packs hors ligne
+                Rectangle {
+                    width: 112px;
+                    TouchArea {
+                        clicked => { root.active-tab = 1; root.kebab-open = false; }
+                    }
+                    Text {
+                        text: "Packs hors ligne";
+                        font-size: 13px;
+                        font-weight: root.active-tab == 1 ? 600 : 400;
+                        color: root.active-tab == 1 ? TactusTheme.text-primary : TactusTheme.text-secondary;
+                        vertical-alignment: center;
+                    }
+                    if root.active-tab == 1 : Rectangle {
+                        y: parent.height - 2px;
+                        height: 2px;
+                        background: TactusTheme.accent;
+                    }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    y: (parent.height - 28px) / 2;
+                    border-radius: 6px;
+                    background: srch-touch.has-hover || root.show-search ? TactusTheme.bg-track : transparent;
+
+                    Image {
+                        source: @image-url("../../../assets-bundled/icons/icon_search.svg");
+                        width: 15px;
+                        height: 15px;
+                        x: 6.5px;
+                        y: 6.5px;
+                    }
+                    srch-touch := TouchArea {
+                        clicked => {
+                            root.show-search = !root.show-search;
+                            if (!root.show-search) {
+                                root.search-query = "";
+                                root.filter-changed("");
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: TactusTheme.border-default;
+            }
+        }
+
+        // Optional compact search input
+        if root.show-search && !root.show-settings : Rectangle {
+            height: 44px;
+            background: TactusTheme.bg-canvas;
+            HorizontalLayout {
+                padding-left: 18px;
+                padding-right: 16px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                LineEdit {
+                    placeholder-text: "Filtrer les applications…";
+                    text <=> root.search-query;
+                    edited(txt) => { root.filter-changed(txt); }
+                }
+            }
+        }
+
+        // Transient status notice (e.g., roadmap status / launched)
+        if root.status-banner != "" && !root.show-settings : Rectangle {
+            height: 36px;
+            background: TactusTheme.accent-tint;
+            border-width: 0px;
+            HorizontalLayout {
+                padding-left: 18px;
+                padding-right: 14px;
+                alignment: center;
+                Text {
+                    text: root.status-banner;
+                    font-size: 11.5px;
+                    color: TactusTheme.accent;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Text {
+                    text: "×";
+                    font-size: 14px;
+                    color: TactusTheme.accent;
+                    vertical-alignment: center;
+                    TouchArea {
+                        clicked => { root.status-banner = ""; }
+                    }
+                }
+            }
+        }
+
+        // SETTINGS VIEW (in-place drill-down)
+        if root.show-settings : ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 18px;
+                spacing: 14px;
+
+                HorizontalLayout {
+                    Text {
+                        text: "Réglages";
+                        font-size: 15px;
+                        font-weight: 600;
+                        color: TactusTheme.text-primary;
+                        horizontal-stretch: 1;
+                    }
+                    Rectangle {
+                        width: 68px;
+                        height: 26px;
+                        border-radius: 6px;
+                        border-width: 1px;
+                        border-color: TactusTheme.border-strong;
+                        background: TactusTheme.bg-surface;
+                        Text {
+                            text: "Retour";
+                            font-size: 12px;
+                            color: TactusTheme.text-primary;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        TouchArea { clicked => { root.show-settings = false; } }
+                    }
+                }
+
+                Rectangle {
+                    background: TactusTheme.bg-surface;
+                    border-radius: TactusTheme.radius-card;
+                    border-width: 1px;
+                    border-color: TactusTheme.border-default;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+                        Text {
+                            text: "Apparence";
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: TactusTheme.text-primary;
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            for label[idx] in ["Clair", "Auto", "Sombre"] : Rectangle {
+                                horizontal-stretch: 1;
+                                height: 32px;
+                                border-radius: 6px;
+                                border-width: 1px;
+                                border-color: root.theme-choice == idx ? TactusTheme.accent : TactusTheme.border-default;
+                                background: root.theme-choice == idx ? TactusTheme.accent-tint : TactusTheme.bg-surface-subtle;
+                                Text {
+                                    text: label;
+                                    font-size: 12.5px;
+                                    font-weight: root.theme-choice == idx ? 600 : 400;
+                                    color: root.theme-choice == idx ? TactusTheme.accent : TactusTheme.text-primary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                TouchArea {
+                                    clicked => { root.set-theme-choice(idx); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    background: TactusTheme.bg-surface;
+                    border-radius: TactusTheme.radius-card;
+                    border-width: 1px;
+                    border-color: TactusTheme.border-default;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 12px;
+                        HorizontalLayout {
+                            Text {
+                                text: "Aide contextuelle 1er clic";
+                                font-size: 13px;
+                                color: TactusTheme.text-primary;
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
+                            }
+                            Rectangle {
+                                width: 64px;
+                                height: 26px;
+                                border-radius: 6px;
+                                background: root.show-onboarding ? TactusTheme.status-ok-bg : TactusTheme.bg-track;
+                                border-width: 1px;
+                                border-color: root.show-onboarding ? TactusTheme.status-ok-border : TactusTheme.border-default;
+                                Text {
+                                    text: root.show-onboarding ? "Active" : "Masquée";
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    color: root.show-onboarding ? TactusTheme.status-ok : TactusTheme.text-muted;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                TouchArea {
+                                    clicked => {
+                                        root.show-onboarding = !root.show-onboarding;
+                                        root.dismiss-onboarding();
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: TactusTheme.border-default; }
+                        HorizontalLayout {
+                            Text {
+                                text: "Réduire les animations";
+                                font-size: 13px;
+                                color: TactusTheme.text-primary;
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
+                            }
+                            Rectangle {
+                                width: 64px;
+                                height: 26px;
+                                border-radius: 6px;
+                                background: root.reduced-motion ? TactusTheme.accent-tint : TactusTheme.bg-track;
+                                border-width: 1px;
+                                border-color: root.reduced-motion ? TactusTheme.accent : TactusTheme.border-default;
+                                Text {
+                                    text: root.reduced-motion ? "Oui" : "Non";
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    color: root.reduced-motion ? TactusTheme.accent : TactusTheme.text-muted;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                TouchArea { clicked => { root.toggle-reduced-motion(); } }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    background: TactusTheme.bg-surface;
+                    border-radius: TactusTheme.radius-card;
+                    border-width: 1px;
+                    border-color: TactusTheme.border-default;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 6px;
+                        Text {
+                            text: "À propos — Tactus 0.1.0";
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: TactusTheme.text-primary;
+                        }
+                        Text {
+                            text: "Suite audio native Rust + Slint (zéro WebView2).\nLicence : MITNC-1.1 (Source-Available).";
+                            font-size: 11.5px;
+                            color: TactusTheme.text-secondary;
+                        }
+                        Text {
+                            text: root.sys-mem-text;
+                            font-family: TactusTheme.font-mono;
+                            font-size: 11px;
+                            color: TactusTheme.text-muted;
+                        }
+                    }
+                }
+            }
+        }
+
+        // TAB 0: APPLICATIONS LIST (single vertical column)
+        if !root.show-settings && root.active-tab == 0 : ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 14px;
+                padding-bottom: 14px;
+                spacing: 14px;
+
+                // Section: Installées
+                if root.installed-apps.length > 0 : VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        padding-left: 2px;
+                        padding-right: 2px;
+                        Text {
+                            text: "Installées";
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            color: TactusTheme.text-secondary;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: "Tout à jour";
+                            font-size: 11.5px;
+                            color: TactusTheme.text-muted;
+                        }
+                    }
+                    Rectangle {
+                        background: TactusTheme.bg-surface;
+                        border-radius: TactusTheme.radius-card;
+                        border-width: 1px;
+                        border-color: TactusTheme.border-default;
+                        clip: true;
+
+                        VerticalLayout {
+                            for app[idx] in root.installed-apps : AppRow {
+                                item: app;
+                                show-divider: idx + 1 < root.installed-apps.length;
+                                launch => {
+                                    root.kebab-open = false;
+                                    root.launch-app(app.id);
+                                }
+                                open-kebab(abs-y) => {
+                                    if (root.kebab-open && root.kebab-app-id == app.id) {
+                                        root.kebab-open = false;
+                                    } else {
+                                        root.kebab-app-id = app.id;
+                                        // Flip upward automatically when near bottom so it never overlaps footer/neighbor
+                                        root.kebab-y = (abs-y + 185px > root.height - 46px)
+                                            ? max(60px, abs-y - 164px)
+                                            : (abs-y + 44px);
+                                        root.kebab-open = true;
+                                    }
+                                }
+                                action-install => { root.install-app(app.id); }
+                            }
+                        }
+                    }
+                }
+
+                // Section: Disponibles
+                if root.available-apps.length > 0 : VerticalLayout {
+                    spacing: 8px;
+                    Rectangle {
+                        height: 20px;
+                        Text {
+                            x: 2px;
+                            text: root.avail-expanded ? "Disponibles  ⌄" : "Disponibles  ›";
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            color: TactusTheme.text-secondary;
+                            vertical-alignment: center;
+                        }
+                        TouchArea {
+                            clicked => { root.avail-expanded = !root.avail-expanded; }
+                        }
+                    }
+                    if root.avail-expanded : Rectangle {
+                        background: TactusTheme.bg-surface;
+                        border-radius: TactusTheme.radius-card;
+                        border-width: 1px;
+                        border-color: TactusTheme.border-default;
+                        clip: true;
+
+                        VerticalLayout {
+                            for app[idx] in root.available-apps : AppRow {
+                                item: app;
+                                show-divider: idx + 1 < root.available-apps.length;
+                                launch => { root.launch-app(app.id); }
+                                open-kebab(abs-y) => {}
+                                action-install => {
+                                    root.kebab-open = false;
+                                    root.install-app(app.id);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // TAB 1: PACKS HORS LIGNE
+        if !root.show-settings && root.active-tab == 1 : ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+
+                Text {
+                    text: root.sys-mem-text;
+                    font-family: TactusTheme.font-mono;
+                    font-size: 11px;
+                    color: TactusTheme.text-muted;
+                }
+
+                Rectangle {
+                    background: TactusTheme.bg-surface;
+                    border-radius: TactusTheme.radius-card;
+                    border-width: 1px;
+                    border-color: TactusTheme.border-default;
+                    clip: true;
+
+                    VerticalLayout {
+                        for p[idx] in root.packs : Rectangle {
+                            min-height: 76px;
+                            HorizontalLayout {
+                                padding: 14px;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 3px;
+                                    Text {
+                                        text: p.name;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        color: TactusTheme.text-primary;
+                                    }
+                                    Text {
+                                        text: p.summary;
+                                        font-size: 11.5px;
+                                        color: TactusTheme.text-secondary;
+                                        wrap: word-wrap;
+                                    }
+                                    Text {
+                                        text: p.size-label;
+                                        font-family: TactusTheme.font-mono;
+                                        font-size: 10.5px;
+                                        color: TactusTheme.text-muted;
+                                    }
+                                }
+                                Rectangle {
+                                    width: 68px;
+                                    height: 24px;
+                                    y: 8px;
+                                    border-radius: 12px;
+                                    background: p.installed ? TactusTheme.status-ok-bg : TactusTheme.bg-track;
+                                    border-width: 1px;
+                                    border-color: p.installed ? TactusTheme.status-ok-border : TactusTheme.border-default;
+                                    Text {
+                                        text: p.status-label;
+                                        font-size: 11px;
+                                        font-weight: 500;
+                                        color: p.installed ? TactusTheme.status-ok : TactusTheme.text-muted;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                            if idx + 1 < root.packs.length : Rectangle {
+                                x: 14px;
+                                y: parent.height - 1px;
+                                width: parent.width - 28px;
+                                height: 1px;
+                                background: TactusTheme.border-default;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bottom Footer Status Bar
+        Rectangle {
+            height: 40px;
+            background: TactusTheme.bg-rail;
+            Rectangle {
+                y: 0px;
+                height: 1px;
+                background: TactusTheme.border-default;
+            }
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 12px;
+                spacing: 8px;
+
+                Text {
+                    text: root.footer-text;
+                    font-family: TactusTheme.font-mono;
+                    font-size: 11px;
+                    color: TactusTheme.text-muted;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                if root.show-onboarding : Rectangle {
+                    width: 92px;
+                    height: 24px;
+                    y: (parent.height - 24px) / 2;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: TactusTheme.border-strong;
+                    background: TactusTheme.bg-surface;
+                    Text {
+                        text: "Passer l'aide ×";
+                        font-size: 11px;
+                        color: TactusTheme.text-secondary;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    TouchArea { clicked => { root.dismiss-onboarding(); } }
+                }
+            }
+        }
+    }
+
+    // Root-level click-away backdrop & non-overlapping Kebab Popover
+    if root.kebab-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: transparent;
+        TouchArea { clicked => { root.kebab-open = false; } }
+
+        Rectangle {
+            x: root.width - 196px;
+            y: root.kebab-y;
+            width: 176px;
+            height: 170px;
+            border-radius: 8px;
+            background: TactusTheme.bg-surface;
+            border-width: 1px;
+            border-color: TactusTheme.border-strong;
+            drop-shadow-blur: 14px;
+            drop-shadow-offset-y: 4px;
+            drop-shadow-color: #1b1a1822;
+
+            VerticalLayout {
+                padding-top: 4px;
+                padding-bottom: 4px;
+                for item in [
+                    { k: "open", label: "Ouvrir", danger: false },
+                    { k: "settings", label: "Réglages", danger: false },
+                    { k: "notes", label: "Nouveautés (0.1.0)", danger: false },
+                    { k: "logs", label: "Afficher les journaux", danger: false },
+                ] : Rectangle {
+                    height: 31px;
+                    background: mi-touch.has-hover ? TactusTheme.bg-track : transparent;
+                    Text {
+                        x: 12px;
+                        text: item.label;
+                        font-size: 12.5px;
+                        color: TactusTheme.text-primary;
+                        vertical-alignment: center;
+                    }
+                    mi-touch := TouchArea {
+                        clicked => {
+                            root.kebab-open = false;
+                            root.kebab-action(root.kebab-app-id, item.k);
+                        }
+                    }
+                }
+                Rectangle {
+                    height: 9px;
+                    Rectangle {
+                        x: 10px; y: 4px; width: parent.width - 20px; height: 1px;
+                        background: TactusTheme.border-default;
+                    }
+                }
+                Rectangle {
+                    height: 31px;
+                    background: un-touch.has-hover ? TactusTheme.accent-tint : transparent;
+                    Text {
+                        x: 12px;
+                        text: "Désinstaller…";
+                        font-size: 12.5px;
+                        color: TactusTheme.accent;
+                        vertical-alignment: center;
+                    }
+                    un-touch := TouchArea {
+                        clicked => {
+                            root.kebab-open = false;
+                            root.kebab-action(root.kebab-app-id, "uninstall");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

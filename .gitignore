@@ -1,0 +1,8 @@
+/target/
+/qa_artifacts/
+*.exe
+*.pdb
+*.log
+*.bak
+.DS_Store
+Thumbs.db

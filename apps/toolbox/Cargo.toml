@@ -1,0 +1,16 @@
+[package]
+name = "tactus-toolbox"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[[bin]]
+name = "tactus-toolbox"
+path = "src/main.rs"
+
+[dependencies]
+core-workers = { path = "../../crates/core-workers" }
+slint.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true

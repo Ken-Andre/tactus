@@ -1,0 +1,9 @@
+[package]
+name = "core-ui"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[dependencies]
+core-dsp = { path = "../core-dsp" }
+slint.workspace = true

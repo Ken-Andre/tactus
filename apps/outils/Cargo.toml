@@ -1,0 +1,20 @@
+[package]
+name = "tactus-outils"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[[bin]]
+name = "tactus-outils"
+path = "src/main.rs"
+
+[dependencies]
+core-dsp = { path = "../../crates/core-dsp" }
+core-audio = { path = "../../crates/core-audio" }
+core-workers = { path = "../../crates/core-workers" }
+core-ui = { path = "../../crates/core-ui" }
+slint.workspace = true
+rfd.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true

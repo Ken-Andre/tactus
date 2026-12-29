@@ -1,0 +1,692 @@
+use std::sync::{
+    atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering},
+    mpsc::{self, Sender},
+    Arc, Mutex,
+};
+use std::thread;
+
+use core_dsp::{
+    dynamics::{LimiterMode, TruePeakMasterLimiter},
+    generator::{
+        ChordSynth, DroneSynth, MetronomeEngine, SignalGenerator, SignalKind, Subdivision,
+        TimeSignature, VocalisePlayer,
+    },
+    lin_to_db,
+    looper::ABLooper,
+};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use rtrb::RingBuffer;
+use serde::{Deserialize, Serialize};
+
+pub const ANALYSIS_BUF_LEN: usize = 8192;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AudioDeviceInfo {
+    pub name: String,
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub is_default: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct AudioTelemetry {
+    pub output_running: bool,
+    pub input_running: bool,
+    pub sample_rate: u32,
+    pub peak_dbfs: f32,
+    pub rms_dbfs: f32,
+    pub current_beat: u8,
+    pub stems_pos_frac: f32,
+    pub stems_playing: bool,
+    pub looper_pos_frac: f32,
+    pub looper_playing: bool,
+    pub vocalise_active: bool,
+    pub vocalise_freq_hz: f32,
+    pub blocks: u64,
+}
+
+/// Compact 16-bit PCM stem storage (96 dB SNR, ~4× smaller RAM footprint than stereo f32).
+pub struct StemBuffers {
+    pub sample_rate: u32,
+    pub vocal: Vec<i16>,
+    pub bass: Vec<i16>,
+    pub drums: Vec<i16>,
+    pub other_l: Vec<i16>,
+    pub other_r: Vec<i16>,
+}
+
+impl StemBuffers {
+    pub fn from_f32_stems(
+        sample_rate: u32,
+        vocal_l: &[f32],
+        bass_l: &[f32],
+        drums_l: &[f32],
+        other_l: &[f32],
+        other_r: &[f32],
+    ) -> Self {
+        let to_i16 = |x: &f32| (x.clamp(-1.0, 1.0) * 32_767.0) as i16;
+        Self {
+            sample_rate,
+            vocal: vocal_l.iter().map(to_i16).collect(),
+            bass: bass_l.iter().map(to_i16).collect(),
+            drums: drums_l.iter().map(to_i16).collect(),
+            other_l: other_l.iter().map(to_i16).collect(),
+            other_r: other_r.iter().map(to_i16).collect(),
+        }
+    }
+}
+
+pub enum AudioCommand {
+    SetGenerator {
+        active: bool,
+        kind: SignalKind,
+        freq_hz: f32,
+        level_dbfs: f32,
+    },
+    SetMetronome {
+        active: bool,
+        bpm: f32,
+        sig: TimeSignature,
+        subdiv: Subdivision,
+    },
+    SetDrone {
+        active: bool,
+        freq_hz: f32,
+    },
+    TriggerChord([f32; 6], usize),
+    StartVocalise {
+        program: usize,
+        low_midi: f32,
+        high_midi: f32,
+    },
+    StopVocalise,
+    LoadLooper {
+        left: Vec<f32>,
+        right: Vec<f32>,
+        sample_rate: u32,
+    },
+    SetLooper {
+        playing: bool,
+        a_frac: f32,
+        b_frac: f32,
+        speed: f32,
+        semitones: i32,
+    },
+    LoadStems(Box<StemBuffers>),
+    SetStemsPlayback {
+        playing: bool,
+        looping: bool,
+        seek_frac: Option<f32>,
+    },
+    SetStemMix {
+        idx: usize, // 0=Voix, 1=Basse, 2=Batterie, 3=Autres
+        gain: f32,
+        solo: bool,
+        mute: bool,
+    },
+    SetMonitorLoopback(bool),
+    SetMute(bool),
+}
+
+pub fn list_output_devices() -> Vec<AudioDeviceInfo> {
+    let host = cpal::default_host();
+    let default_name = host
+        .default_output_device()
+        .and_then(|d| d.name().ok())
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    if let Ok(devs) = host.output_devices() {
+        for dev in devs {
+            let name = dev.name().unwrap_or_else(|_| "Sortie audio".into());
+            let cfg = dev.default_output_config().ok();
+            out.push(AudioDeviceInfo {
+                is_default: name == default_name,
+                sample_rate: cfg.as_ref().map(|c| c.sample_rate().0).unwrap_or(48_000),
+                channels: cfg.as_ref().map(|c| c.channels()).unwrap_or(2),
+                name,
+            });
+        }
+    }
+    out
+}
+
+pub fn list_input_devices() -> Vec<AudioDeviceInfo> {
+    let host = cpal::default_host();
+    let default_name = host
+        .default_input_device()
+        .and_then(|d| d.name().ok())
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    if let Ok(devs) = host.input_devices() {
+        for dev in devs {
+            let name = dev.name().unwrap_or_else(|_| "Entrée audio".into());
+            let cfg = dev.default_input_config().ok();
+            out.push(AudioDeviceInfo {
+                is_default: name == default_name,
+                sample_rate: cfg.as_ref().map(|c| c.sample_rate().0).unwrap_or(48_000),
+                channels: cfg.as_ref().map(|c| c.channels()).unwrap_or(1),
+                name,
+            });
+        }
+    }
+    out
+}
+
+struct StemPlayer {
+    stems: Option<Box<StemBuffers>>,
+    pos: usize,
+    playing: bool,
+    looping: bool,
+    gains: [f32; 4],
+    solos: [bool; 4],
+    mutes: [bool; 4],
+}
+
+impl StemPlayer {
+    fn new() -> Self {
+        Self {
+            stems: None,
+            pos: 0,
+            playing: false,
+            looping: true,
+            gains: [1.0, 0.76, 0.65, 0.50],
+            solos: [false; 4],
+            mutes: [false; 4],
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.stems
+            .as_ref()
+            .map(|s| s.vocal.len())
+            .unwrap_or(0)
+    }
+
+    fn pos_frac(&self) -> f32 {
+        let len = self.len();
+        if len == 0 {
+            0.0
+        } else {
+            (self.pos as f32 / len as f32).clamp(0.0, 1.0)
+        }
+    }
+
+    #[inline]
+    fn next_stereo(&mut self) -> (f32, f32) {
+        if !self.playing {
+            return (0.0, 0.0);
+        }
+        let s = match self.stems.as_ref() {
+            Some(st) if !st.vocal.is_empty() => st,
+            _ => return (0.0, 0.0),
+        };
+        let len = s.vocal.len();
+        if self.pos >= len {
+            if self.looping {
+                self.pos = 0;
+            } else {
+                self.playing = false;
+                return (0.0, 0.0);
+            }
+        }
+        let p = self.pos;
+        self.pos += 1;
+
+        let any_solo = self.solos.iter().any(|&v| v);
+        let active = |i: usize| -> bool {
+            if self.mutes[i] {
+                false
+            } else if any_solo {
+                self.solos[i]
+            } else {
+                true
+            }
+        };
+
+        const INV: f32 = 1.0 / 32_767.0;
+        let mut l = 0.0_f32;
+        let mut r = 0.0_f32;
+        if active(0) {
+            let v = s.vocal[p] as f32 * INV * self.gains[0];
+            l += v;
+            r += v;
+        }
+        if active(1) {
+            let v = s.bass[p] as f32 * INV * self.gains[1];
+            l += v;
+            r += v;
+        }
+        if active(2) {
+            let v = s.drums[p] as f32 * INV * self.gains[2];
+            l += v;
+            r += v;
+        }
+        if active(3) {
+            l += s.other_l[p] as f32 * INV * self.gains[3];
+            r += s.other_r[p] as f32 * INV * self.gains[3];
+        }
+        (l, r)
+    }
+}
+
+/// Shared stereo ring buffer snapshot for live UI analysis (RTA, LUFS, YIN).
+struct AnalysisSink {
+    left: Vec<f32>,
+    right: Vec<f32>,
+    pos: usize,
+}
+
+impl AnalysisSink {
+    fn new() -> Self {
+        Self {
+            left: vec![0.0; ANALYSIS_BUF_LEN],
+            right: vec![0.0; ANALYSIS_BUF_LEN],
+            pos: 0,
+        }
+    }
+
+    fn push(&mut self, l: f32, r: f32) {
+        self.left[self.pos] = l;
+        self.right[self.pos] = r;
+        self.pos = (self.pos + 1) & (ANALYSIS_BUF_LEN - 1);
+    }
+
+    fn copy_recent(&self, out_l: &mut Vec<f32>, out_r: &mut Vec<f32>, frames: usize) {
+        let count = frames.min(ANALYSIS_BUF_LEN);
+        out_l.clear();
+        out_r.clear();
+        out_l.reserve(count);
+        out_r.reserve(count);
+        let start = (self.pos + ANALYSIS_BUF_LEN - count) & (ANALYSIS_BUF_LEN - 1);
+        for i in 0..count {
+            let idx = (start + i) & (ANALYSIS_BUF_LEN - 1);
+            out_l.push(self.left[idx]);
+            out_r.push(self.right[idx]);
+        }
+    }
+}
+
+pub struct AudioEngineHandle {
+    tx: Sender<AudioCommand>,
+    sample_rate: u32,
+    input_running: Arc<AtomicBool>,
+    output_running: Arc<AtomicBool>,
+    monitor_loopback: Arc<AtomicBool>,
+    peak_bits: Arc<AtomicU32>,
+    rms_bits: Arc<AtomicU32>,
+    beat: Arc<AtomicU8>,
+    stems_pos_bits: Arc<AtomicU32>,
+    stems_playing: Arc<AtomicBool>,
+    looper_pos_bits: Arc<AtomicU32>,
+    looper_playing: Arc<AtomicBool>,
+    vocalise_active: Arc<AtomicBool>,
+    vocalise_freq_bits: Arc<AtomicU32>,
+    blocks: Arc<AtomicU64>,
+    input_sink: Arc<Mutex<AnalysisSink>>,
+    loopback_sink: Arc<Mutex<AnalysisSink>>,
+    pub output_device_name: String,
+    pub input_device_name: String,
+}
+
+impl AudioEngineHandle {
+    pub fn start_default() -> Result<Self, String> {
+        let (tx, rx) = mpsc::channel::<AudioCommand>();
+        let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(u32, String), String>>(1);
+
+        let peak_bits = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
+        let rms_bits = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
+        let beat = Arc::new(AtomicU8::new(0));
+        let stems_pos_bits = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
+        let stems_playing = Arc::new(AtomicBool::new(false));
+        let looper_pos_bits = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
+        let looper_playing = Arc::new(AtomicBool::new(false));
+        let vocalise_active = Arc::new(AtomicBool::new(false));
+        let vocalise_freq_bits = Arc::new(AtomicU32::new(220.0_f32.to_bits()));
+        let blocks = Arc::new(AtomicU64::new(0));
+        let output_running = Arc::new(AtomicBool::new(false));
+        let input_running = Arc::new(AtomicBool::new(false));
+        let monitor_loopback = Arc::new(AtomicBool::new(true));
+
+        let input_sink = Arc::new(Mutex::new(AnalysisSink::new()));
+        let loopback_sink = Arc::new(Mutex::new(AnalysisSink::new()));
+
+        let pk_cb = peak_bits.clone();
+        let rms_cb = rms_bits.clone();
+        let beat_cb = beat.clone();
+        let sp_cb = stems_pos_bits.clone();
+        let spl_cb = stems_playing.clone();
+        let lp_cb = looper_pos_bits.clone();
+        let lpl_cb = looper_playing.clone();
+        let va_cb = vocalise_active.clone();
+        let vf_cb = vocalise_freq_bits.clone();
+        let blk_cb = blocks.clone();
+        let out_run_cb = output_running.clone();
+        let lb_cb = loopback_sink.clone();
+
+        thread::spawn(move || {
+            let host = cpal::default_host();
+            let device = match host.default_output_device() {
+                Some(d) => d,
+                None => {
+                    let _ = ready_tx.send(Err("Aucune sortie audio détectée".into()));
+                    return;
+                }
+            };
+            let dev_name = device.name().unwrap_or_else(|_| "Sortie standard".into());
+            let supported = match device.default_output_config() {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = ready_tx.send(Err(format!("Config sortie invalide : {e}")));
+                    return;
+                }
+            };
+            let sr = supported.sample_rate().0;
+            let channels = supported.channels() as usize;
+            let config: cpal::StreamConfig = supported.into();
+
+            let (mut prod, mut cons) = RingBuffer::<AudioCommand>::new(128);
+            let mut gen = SignalGenerator::new(sr as f32);
+            let mut gen_on = false;
+            let mut met = MetronomeEngine::new(sr as f32);
+            let mut drone = DroneSynth::new(sr as f32);
+            let mut chord = ChordSynth::new(sr as f32);
+            let mut vocalise = VocalisePlayer::new(sr as f32);
+            let mut looper = ABLooper::new(sr as f32);
+            let mut stems = StemPlayer::new();
+            let mut lim = TruePeakMasterLimiter::new(sr as f32, LimiterMode::Live, -1.0, 30.0, true);
+            let mut muted = false;
+
+            let stream = device.build_output_stream(
+                &config,
+                move |data: &mut [f32], _| {
+                    while let Ok(cmd) = cons.pop() {
+                        match cmd {
+                            AudioCommand::SetGenerator {
+                                active,
+                                kind,
+                                freq_hz,
+                                level_dbfs,
+                            } => {
+                                gen_on = active;
+                                gen.configure(kind, freq_hz, level_dbfs);
+                            }
+                            AudioCommand::SetMetronome {
+                                active,
+                                bpm,
+                                sig,
+                                subdiv,
+                            } => {
+                                met.configure_full(active, bpm, sig, subdiv);
+                            }
+                            AudioCommand::SetDrone { active, freq_hz } => {
+                                drone.configure(active, freq_hz);
+                            }
+                            AudioCommand::TriggerChord(freqs, n) => {
+                                chord.trigger(&freqs[..n.min(6)]);
+                            }
+                            AudioCommand::StartVocalise {
+                                program,
+                                low_midi,
+                                high_midi,
+                            } => {
+                                vocalise.start(program, low_midi, high_midi);
+                            }
+                            AudioCommand::StopVocalise => vocalise.stop(),
+                            AudioCommand::LoadLooper {
+                                left,
+                                right,
+                                sample_rate,
+                            } => {
+                                looper.load_stereo(left, right, sample_rate as f32);
+                            }
+                            AudioCommand::SetLooper {
+                                playing,
+                                a_frac,
+                                b_frac,
+                                speed,
+                                semitones,
+                            } => {
+                                looper.set_loop_frac(a_frac, b_frac);
+                                looper.set_speed(speed);
+                                looper.set_semitones(semitones);
+                                looper.set_playing(playing);
+                            }
+                            AudioCommand::LoadStems(sb) => {
+                                stems.stems = Some(sb);
+                                stems.pos = 0;
+                            }
+                            AudioCommand::SetStemsPlayback {
+                                playing,
+                                looping,
+                                seek_frac,
+                            } => {
+                                stems.playing = playing;
+                                stems.looping = looping;
+                                if let Some(frac) = seek_frac {
+                                    let len = stems.len();
+                                    stems.pos = ((frac.clamp(0.0, 0.999)) * len as f32) as usize;
+                                }
+                            }
+                            AudioCommand::SetStemMix {
+                                idx,
+                                gain,
+                                solo,
+                                mute,
+                            } => {
+                                if idx < 4 {
+                                    stems.gains[idx] = gain.clamp(0.0, 1.5);
+                                    stems.solos[idx] = solo;
+                                    stems.mutes[idx] = mute;
+                                }
+                            }
+                            AudioCommand::SetMonitorLoopback(_) => {}
+                            AudioCommand::SetMute(m) => muted = m,
+                        }
+                    }
+
+                    let mut pk = 0.0_f32;
+                    let mut sum_sq = 0.0_f32;
+                    let mut frames = 0usize;
+                    let mut lb_guard = lb_cb.try_lock().ok();
+
+                    for frame in data.chunks_mut(channels.max(1)) {
+                        let (l, r) = if muted {
+                            (0.0, 0.0)
+                        } else {
+                            let g = if gen_on { gen.next_sample() } else { 0.0 };
+                            let m = met.next_sample();
+                            let d = drone.next_sample();
+                            let c = chord.next_sample();
+                            let v = vocalise.next_sample();
+                            let (ll, lr) = looper.next_stereo();
+                            let (sl, sr_s) = stems.next_stereo();
+                            let mono = g + m + d + c + v;
+                            lim.process_stereo(mono + ll + sl, mono + lr + sr_s)
+                        };
+                        if let Some(ref mut sink) = lb_guard {
+                            sink.push(l, r);
+                        }
+                        let a = l.abs().max(r.abs());
+                        if a > pk {
+                            pk = a;
+                        }
+                        sum_sq += 0.5 * (l * l + r * r);
+                        frames += 1;
+                        if frame.len() >= 2 {
+                            frame[0] = l;
+                            frame[1] = r;
+                            for extra in frame.iter_mut().skip(2) {
+                                *extra = 0.0;
+                            }
+                        } else if let Some(s0) = frame.first_mut() {
+                            *s0 = 0.5 * (l + r);
+                        }
+                    }
+
+                    let rms = if frames > 0 {
+                        (sum_sq / frames as f32).sqrt()
+                    } else {
+                        0.0
+                    };
+                    pk_cb.store(pk.to_bits(), Ordering::Relaxed);
+                    rms_cb.store(rms.to_bits(), Ordering::Relaxed);
+                    beat_cb.store(met.current_beat() as u8, Ordering::Relaxed);
+                    sp_cb.store(stems.pos_frac().to_bits(), Ordering::Relaxed);
+                    spl_cb.store(stems.playing, Ordering::Relaxed);
+                    lp_cb.store(looper.playhead_frac().to_bits(), Ordering::Relaxed);
+                    lpl_cb.store(looper.is_playing(), Ordering::Relaxed);
+                    va_cb.store(vocalise.is_active(), Ordering::Relaxed);
+                    vf_cb.store(vocalise.current_freq_hz().to_bits(), Ordering::Relaxed);
+                    blk_cb.fetch_add(1, Ordering::Relaxed);
+                },
+                |err| eprintln!("Erreur flux sortie audio : {err}"),
+                None,
+            );
+
+            match stream {
+                Ok(st) => {
+                    if let Err(e) = st.play() {
+                        let _ = ready_tx.send(Err(format!("Échec lecture flux : {e}")));
+                        return;
+                    }
+                    out_run_cb.store(true, Ordering::Relaxed);
+                    let _ = ready_tx.send(Ok((sr, dev_name)));
+                    while let Ok(cmd) = rx.recv() {
+                        let _ = prod.push(cmd);
+                    }
+                }
+                Err(e) => {
+                    let _ = ready_tx.send(Err(format!("Échec ouverture sortie : {e}")));
+                }
+            }
+        });
+
+        let (sample_rate, output_device_name) = ready_rx
+            .recv()
+            .map_err(|_| "Thread audio interrompu".to_string())??;
+
+        // Optional microphone/line input thread (fails gracefully if no input device exists)
+        let input_sink_bg = input_sink.clone();
+        let in_run_bg = input_running.clone();
+        let (in_name_tx, in_name_rx) = mpsc::sync_channel::<String>(1);
+        thread::spawn(move || {
+            let host = cpal::default_host();
+            let device = match host.default_input_device() {
+                Some(d) => d,
+                None => {
+                    let _ = in_name_tx.send("Aucune entrée".into());
+                    return;
+                }
+            };
+            let name = device.name().unwrap_or_else(|_| "Entrée 1".into());
+            let supported = match device.default_input_config() {
+                Ok(c) => c,
+                Err(_) => {
+                    let _ = in_name_tx.send("Entrée indisponible".into());
+                    return;
+                }
+            };
+            let channels = supported.channels() as usize;
+            let cfg: cpal::StreamConfig = supported.into();
+            let stream = device.build_input_stream(
+                &cfg,
+                move |data: &[f32], _| {
+                    if let Ok(mut sink) = input_sink_bg.try_lock() {
+                        for frame in data.chunks(channels.max(1)) {
+                            let l = frame[0];
+                            let r = if frame.len() >= 2 { frame[1] } else { l };
+                            sink.push(l, r);
+                        }
+                    }
+                },
+                |_err| {},
+                None,
+            );
+            match stream {
+                Ok(st) if st.play().is_ok() => {
+                    in_run_bg.store(true, Ordering::Relaxed);
+                    let _ = in_name_tx.send(name);
+                    loop {
+                        thread::sleep(std::time::Duration::from_secs(60));
+                    }
+                }
+                _ => {
+                    let _ = in_name_tx.send("Entrée inactive".into());
+                }
+            }
+        });
+        let input_device_name = in_name_rx
+            .recv_timeout(std::time::Duration::from_millis(600))
+            .unwrap_or_else(|_| "Entrée 1".into());
+
+        Ok(Self {
+            tx,
+            sample_rate,
+            input_running,
+            output_running,
+            monitor_loopback,
+            peak_bits,
+            rms_bits,
+            beat,
+            stems_pos_bits,
+            stems_playing,
+            looper_pos_bits,
+            looper_playing,
+            vocalise_active,
+            vocalise_freq_bits,
+            blocks,
+            input_sink,
+            loopback_sink,
+            output_device_name,
+            input_device_name,
+        })
+    }
+
+    pub fn send(&self, cmd: AudioCommand) {
+        if let AudioCommand::SetMonitorLoopback(lb) = cmd {
+            self.monitor_loopback.store(lb, Ordering::Relaxed);
+        }
+        let _ = self.tx.send(cmd);
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    pub fn is_loopback(&self) -> bool {
+        self.monitor_loopback.load(Ordering::Relaxed)
+    }
+
+    pub fn copy_analysis_frames(&self, out_l: &mut Vec<f32>, out_r: &mut Vec<f32>, frames: usize) {
+        let use_lb = self.monitor_loopback.load(Ordering::Relaxed)
+            || !self.input_running.load(Ordering::Relaxed);
+        let src = if use_lb {
+            &self.loopback_sink
+        } else {
+            &self.input_sink
+        };
+        if let Ok(guard) = src.lock() {
+            guard.copy_recent(out_l, out_r, frames);
+        }
+    }
+
+    pub fn telemetry(&self) -> AudioTelemetry {
+        let pk = f32::from_bits(self.peak_bits.load(Ordering::Relaxed));
+        let rms = f32::from_bits(self.rms_bits.load(Ordering::Relaxed));
+        AudioTelemetry {
+            output_running: self.output_running.load(Ordering::Relaxed),
+            input_running: self.input_running.load(Ordering::Relaxed),
+            sample_rate: self.sample_rate,
+            peak_dbfs: lin_to_db(pk),
+            rms_dbfs: lin_to_db(rms),
+            current_beat: self.beat.load(Ordering::Relaxed),
+            stems_pos_frac: f32::from_bits(self.stems_pos_bits.load(Ordering::Relaxed)),
+            stems_playing: self.stems_playing.load(Ordering::Relaxed),
+            looper_pos_frac: f32::from_bits(self.looper_pos_bits.load(Ordering::Relaxed)),
+            looper_playing: self.looper_playing.load(Ordering::Relaxed),
+            vocalise_active: self.vocalise_active.load(Ordering::Relaxed),
+            vocalise_freq_hz: f32::from_bits(self.vocalise_freq_bits.load(Ordering::Relaxed)),
+            blocks: self.blocks.load(Ordering::Relaxed),
+        }
+    }
+}

@@ -1,0 +1,49 @@
+// Tactus Design System — 3-layer Slint tokens (DESIGN.md §2.3)
+
+export global TactusTheme {
+    in-out property <bool> dark: false;
+
+    out property <color> bg-canvas: dark ? #1b1a18 : #f4f1ea;
+    out property <color> bg-rail: dark ? #171614 : #efece4;
+    out property <color> bg-surface: dark ? #24221f : #ffffff;
+    out property <color> bg-surface-subtle: dark ? #1e1d1a : #faf8f4;
+    out property <color> bg-track: dark ? #2a2825 : #eae5dc;
+    out property <color> bg-nav-active: dark ? #2e2b27 : #e6e1d7;
+
+    out property <color> border-default: dark ? #34312c : #dfdbd2;
+    out property <color> border-strong: dark ? #45413b : #cfcac0;
+
+    out property <color> text-primary: dark ? #f4f1ea : #1b1a18;
+    out property <color> text-secondary: dark ? #b9b2a6 : #5c5750;
+    out property <color> text-muted: dark ? #8e887e : #7d786f;
+
+    out property <color> accent: #c94a1c;
+    out property <color> accent-hover: dark ? #da5727 : #b43f15;
+    out property <color> accent-tint: dark ? #362019 : #fdebe4;
+    out property <color> status-ok: dark ? #4fb380 : #1d7a54;
+    out property <color> status-ok-bg: dark ? #192b22 : #edf5f1;
+    out property <color> status-ok-border: dark ? #264d3a : #c8e0d4;
+
+    out property <color> teal: #2a7b88;
+    out property <color> amber: #d4882a;
+
+    // Invariant optical dark bay
+    out property <color> optical-bg: #141312;
+    out property <color> optical-bg-alt: #121110;
+    out property <color> optical-bar: #181715;
+    out property <color> optical-grid: #211f1c;
+    out property <color> optical-divider: #262421;
+    out property <color> optical-text: #eae6de;
+    out property <color> optical-muted: #8e887e;
+
+    // Radii & borders
+    out property <length> radius-card: 10px;
+    out property <length> radius-control: 7px;
+    out property <length> radius-item: 6px;
+    out property <length> radius-squircle: 8px;
+    out property <length> border-hairline: 1px;
+
+    // Embedded OFL font families
+    out property <string> font-sans: "IBM Plex Sans";
+    out property <string> font-mono: "IBM Plex Mono";
+}
