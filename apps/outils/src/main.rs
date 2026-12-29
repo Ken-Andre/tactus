@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use core_audio::{decode_audio_file, AudioCommand, AudioEngineHandle, StemBuffers};
 use core_dsp::{
     acoustics::{adat_capacity, delay_from_distance_m, speaker_headroom},
-    analysis::YinPitchDetector,
+    analysis::{analyze_voice_history, stereo_phase_correlation, YinPitchDetector},
     fft::RtaAnalyzer,
     generator::{SignalKind, Subdivision, TimeSignature},
     lin_to_db,
@@ -23,13 +23,13 @@ use core_dsp::{
     },
 };
 use core_ui::{
-    render_ab_looper, render_circle_of_fifths, render_guitar_chord, render_piano_keyboard,
-    render_rta, render_stems_bay, render_true_peak_meters, render_tuner_arc,
-    render_voice_pianoroll, Surface,
+    cof_hit_test_index, piano_hit_test_midi, render_ab_looper, render_circle_of_fifths,
+    render_guitar_chord, render_phase_correlator, render_piano_keyboard, render_rta,
+    render_stems_bay, render_true_peak_meters, render_tuner_arc, render_voice_pianoroll, Surface,
 };
 use core_workers::{
-    cache_summary, current_process_memory_mb, load_config, read_json_cache, save_config,
-    write_json_cache, ThemeMode,
+    cache_summary, clear_all_cache, current_process_memory_mb, delete_cache_entry,
+    list_cache_entries, load_config, read_json_cache, save_config, write_json_cache, ThemeMode,
 };
 use slint::{Color, ModelRc, Timer, TimerMode, VecModel};
 
@@ -56,6 +56,7 @@ struct AppState {
     s_cof: Surface,
     s_rta: Surface,
     s_meters: Surface,
+    s_phase: Surface,
 
     // Family 0: Voix
     vocalise_playing: bool,
@@ -227,6 +228,16 @@ fn sync_separation_ui(win: &OutilsWindow, st: &mut AppState) {
             .replace('.', ",")
             .into(),
     );
+    let rows: Vec<CacheRow> = list_cache_entries()
+        .into_iter()
+        .map(|e| CacheRow {
+            hash: e.hash.into(),
+            title: e.title.into(),
+            meta: e.meta.into(),
+            size_text: format!("{} Ko", e.size_kb).into(),
+        })
+        .collect();
+    win.set_cache_entries(ModelRc::from(Rc::new(VecModel::from(rows))));
 }
 
 fn sync_cof_ui(win: &OutilsWindow, st: &mut AppState) {
@@ -316,6 +327,13 @@ fn main() -> Result<(), slint::PlatformError> {
             _ => 0,
         })
         .unwrap_or(0);
+    let start_subtab = args
+        .iter()
+        .position(|a| a == "--subtab")
+        .and_then(|p| args.get(p + 1))
+        .and_then(|s| s.parse::<i32>().ok())
+        .unwrap_or(0)
+        .clamp(0, 3);
 
     // Try starting real duplex cpal audio engine (graceful None if headless / no driver)
     let engine: Option<Rc<AudioEngineHandle>> = AudioEngineHandle::start_default().ok().map(Rc::new);
@@ -405,6 +423,7 @@ fn main() -> Result<(), slint::PlatformError> {
         s_cof: Surface::new(180, 180),
         s_rta: Surface::new(730, 290),
         s_meters: Surface::new(112, 260),
+        s_phase: Surface::new(640, 148),
         vocalise_playing: false,
         audition_midi: 57,
         sep_report: demo_report,
@@ -447,6 +466,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let win = OutilsWindow::new()?;
     win.set_dark_mode(dark);
     win.set_active_page(start_page);
+    win.set_sub_tab(start_subtab);
     win.set_show_onboarding(cfg.show_onboarding);
     win.set_hint_text(hint_for_page(start_page).into());
     update_field_calcs(&win);
@@ -471,6 +491,18 @@ fn main() -> Result<(), slint::PlatformError> {
     win.set_lufs_m_text(fmt_comma(snap.lufs_m, 1).into());
     win.set_lufs_s_text(fmt_comma(snap.lufs_s, 1).into());
     win.set_lufs_i_text(fmt_comma(snap.lufs_i, 1).into());
+
+    let (init_corr, init_bal) = stereo_phase_correlation(&rta_seed_l, &rta_seed_r);
+    render_phase_correlator(&mut state.s_phase, init_corr, init_bal);
+    win.set_phase_img(state.s_phase.to_image());
+    win.set_phase_corr_text(format!("{}{}", if init_corr >= 0.0 { "+" } else { "" }, fmt_comma(init_corr, 2)).into());
+    win.set_phase_bal_text(if init_bal.abs() < 0.04 { "Centre (0,00)".into() } else { format!("{} {}", if init_bal > 0.0 { "R" } else { "L" }, fmt_comma(init_bal.abs(), 2)).into() });
+
+    let vm0 = analyze_voice_history(&state.pitch_history.iter().copied().collect::<Vec<_>>(), 30.0);
+    win.set_vibrato_rate_text(format!("{} Hz", fmt_comma(vm0.vibrato_rate_hz, 1)).into());
+    win.set_vibrato_depth_text(format!("±{} cents", fmt_comma(vm0.vibrato_depth_cents, 0)).into());
+    win.set_voice_stability_text(format!("{} %", fmt_comma(vm0.stability_pct, 0)).into());
+    win.set_voice_key_text(vm0.detected_key_fr.into());
 
     let mem = current_process_memory_mb();
     win.set_ram_footer(format!("{:.0} Mo · hors ligne", mem.working_set_mb).into());
@@ -574,6 +606,50 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Some(ref e) = eng {
                     let hz = 440.0 * 2.0_f32.powf((midi as f32 - 69.0) / 12.0);
                     e.send(AudioCommand::TriggerChord([hz, 0.0, 0.0, 0.0, 0.0, 0.0], 1));
+                }
+            }
+        });
+    }
+
+    {
+        let w_w = win.as_weak();
+        let st = st_rc.clone();
+        let eng = engine.clone();
+        win.on_piano_clicked(move |nx, ny| {
+            let midi = piano_hit_test_midi(nx, ny);
+            if let Some(w) = w_w.upgrade() {
+                let mut sg = st.borrow_mut();
+                let s = &mut *sg;
+                s.audition_midi = midi;
+                render_piano_keyboard(&mut s.s_voix_piano, &[midi]);
+                w.set_voix_piano(s.s_voix_piano.to_image());
+                if let Some(ref e) = eng {
+                    let hz = 440.0 * 2.0_f32.powf((midi as f32 - 69.0) / 12.0);
+                    e.send(AudioCommand::TriggerChord([hz, 0.0, 0.0, 0.0, 0.0, 0.0], 1));
+                }
+            }
+        });
+    }
+    {
+        let w_w = win.as_weak();
+        win.on_analyze_key_file(move || {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("Audio", &["wav", "mp3", "m4a", "flac", "ogg"])
+                .pick_file()
+            {
+                if let Ok(decoded) = decode_audio_file(&path) {
+                    let rep = separate_stems_dsp(
+                        &decoded.title,
+                        &decoded.left,
+                        &decoded.right,
+                        decoded.sample_rate,
+                        fnv1a_hash(decoded.title.as_bytes()),
+                    );
+                    if let Some(w) = w_w.upgrade() {
+                        w.set_analyzed_file_key(
+                            format!("{} · {} BPM", rep.report.key_name_fr, rep.report.bpm).into(),
+                        );
+                    }
                 }
             }
         });
@@ -775,6 +851,59 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    {
+        let w_w = win.as_weak();
+        let st = st_rc.clone();
+        let eng = engine.clone();
+        win.on_seek_stems(move |frac| {
+            let f = frac.clamp(0.0, 0.999);
+            if let Some(w) = w_w.upgrade() {
+                let mut sg = st.borrow_mut();
+                let s = &mut *sg;
+                s.last_sep_pos = f;
+                s.sep_selected_bar = ((f * s.sep_report.chords.len().max(1) as f32) as usize).min(7);
+                if let Some(ref e) = eng {
+                    e.send(AudioCommand::SetStemsPlayback {
+                        playing: s.sep_playing,
+                        looping: s.sep_loop,
+                        seek_frac: Some(f),
+                    });
+                }
+                sync_separation_ui(&w, s);
+                w.set_sep_time(
+                    format!(
+                        "{} / {}",
+                        fmt_time(f * s.sep_report.duration_s),
+                        fmt_time(s.sep_report.duration_s)
+                    )
+                    .into(),
+                );
+            }
+        });
+    }
+    {
+        let w_w = win.as_weak();
+        let st = st_rc.clone();
+        win.on_delete_cache_item(move |hash| {
+            let _ = delete_cache_entry(hash.as_str());
+            if let Some(w) = w_w.upgrade() {
+                let mut sg = st.borrow_mut();
+                sync_separation_ui(&w, &mut sg);
+            }
+        });
+    }
+    {
+        let w_w = win.as_weak();
+        let st = st_rc.clone();
+        win.on_clear_cache(move || {
+            let _ = clear_all_cache();
+            if let Some(w) = w_w.upgrade() {
+                let mut sg = st.borrow_mut();
+                sync_separation_ui(&w, &mut sg);
+            }
+        });
+    }
+
     // === PRATIQUE callbacks ===
     {
         let w_w = win.as_weak();
@@ -953,6 +1082,105 @@ fn main() -> Result<(), slint::PlatformError> {
         let w_w = win.as_weak();
         let st = st_rc.clone();
         let eng = engine.clone();
+        win.on_import_looper_audio(move || {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("Audio", &["wav", "mp3", "m4a", "flac", "ogg"])
+                .pick_file()
+            {
+                if let Ok(decoded) = decode_audio_file(&path) {
+                    let mut tmp = core_dsp::looper::ABLooper::new(decoded.sample_rate as f32);
+                    tmp.load_stereo(decoded.left.clone(), decoded.right.clone(), decoded.sample_rate as f32);
+                    let env = tmp.sample_envelope(200);
+                    let dur = tmp.duration_s();
+                    if let Some(ref e) = eng {
+                        e.send(AudioCommand::LoadLooper {
+                            left: decoded.left,
+                            right: decoded.right,
+                            sample_rate: decoded.sample_rate,
+                        });
+                    }
+                    if let Some(w) = w_w.upgrade() {
+                        let mut sg = st.borrow_mut();
+                        let s = &mut *sg;
+                        s.looper_env = env;
+                        s.looper_dur_s = dur;
+                        s.looper_a = 0.15;
+                        s.looper_b = 0.85;
+                        render_ab_looper(&mut s.s_looper, &s.looper_env, s.looper_a, s.looper_b, s.looper_a);
+                        w.set_looper_canvas(s.s_looper.to_image());
+                        w.set_loop_file(decoded.title.into());
+                        w.set_loop_range_text(
+                            format!("Boucle : {} – {}", fmt_time_tenth(s.looper_a * dur), fmt_time_tenth(s.looper_b * dur)).into(),
+                        );
+                    }
+                }
+            }
+        });
+    }
+    {
+        let w_w = win.as_weak();
+        let st = st_rc.clone();
+        let eng = engine.clone();
+        win.on_looper_waveform_clicked(move |frac| {
+            let f = frac.clamp(0.0, 1.0);
+            if let Some(w) = w_w.upgrade() {
+                let mut sg = st.borrow_mut();
+                let s = &mut *sg;
+                if w.get_loop_place_mode() == 0 {
+                    s.looper_a = f.min((s.looper_b - 0.05).max(0.0));
+                } else {
+                    s.looper_b = f.max((s.looper_a + 0.05).min(1.0));
+                }
+                w.set_loop_a(s.looper_a);
+                w.set_loop_b(s.looper_b);
+                w.set_loop_range_text(
+                    format!(
+                        "Boucle : {} – {}",
+                        fmt_time_tenth(s.looper_a * s.looper_dur_s),
+                        fmt_time_tenth(s.looper_b * s.looper_dur_s)
+                    )
+                    .into(),
+                );
+                render_ab_looper(&mut s.s_looper, &s.looper_env, s.looper_a, s.looper_b, s.looper_a);
+                w.set_looper_canvas(s.s_looper.to_image());
+                if let Some(ref e) = eng {
+                    e.send(AudioCommand::SetLooper {
+                        playing: s.looper_playing,
+                        a_frac: s.looper_a,
+                        b_frac: s.looper_b,
+                        speed: s.looper_speed,
+                        semitones: s.looper_semi,
+                    });
+                }
+            }
+        });
+    }
+    {
+        let w_w = win.as_weak();
+        let st = st_rc.clone();
+        let eng = engine.clone();
+        win.on_cof_clicked(move |nx, ny| {
+            if let Some(idx) = cof_hit_test_index(nx, ny) {
+                if let Some(w) = w_w.upgrade() {
+                    let mut s = st.borrow_mut();
+                    s.cof_idx = idx;
+                    sync_cof_ui(&w, &mut s);
+                    if s.drone_active {
+                        if let Some(ref e) = eng {
+                            e.send(AudioCommand::SetDrone {
+                                active: true,
+                                freq_hz: CIRCLE_OF_FIFTHS[s.cof_idx].drone_hz,
+                            });
+                        }
+                    }
+                }
+            }
+        });
+    }
+    {
+        let w_w = win.as_weak();
+        let st = st_rc.clone();
+        let eng = engine.clone();
         win.on_toggle_drone(move || {
             if let Some(w) = w_w.upgrade() {
                 let mut s = st.borrow_mut();
@@ -1046,6 +1274,47 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     {
+        let st = st_rc.clone();
+        let w_w = win.as_weak();
+        win.on_rta_clicked(move |norm_x| {
+            // Map normalized click across plot area [42/730 .. (730-16)/730] logarithmically 20 Hz..20 kHz
+            let left_f = 42.0 / 730.0;
+            let right_f = (730.0 - 16.0) / 730.0;
+            let t = ((norm_x - left_f) / (right_f - left_f)).clamp(0.0, 1.0);
+            let hz = 20.0 * 1000.0_f32.powf(t);
+            if let Some(w) = w_w.upgrade() {
+                w.set_rta_cursor_hz(hz.min(16_000.0));
+                let mut sg = st.borrow_mut();
+                let s = &mut *sg;
+                s.rta_cursor_hz = hz;
+                render_rta(&mut s.s_rta, s.rta.live_curve(), s.rta.peak_curve(), hz);
+                w.set_rta_img(s.s_rta.to_image());
+            }
+        });
+    }
+    {
+        let w_w = win.as_weak();
+        let st = st_rc.clone();
+        let eng = engine.clone();
+        win.on_send_polarity_pulse(move || {
+            if let Some(w) = w_w.upgrade() {
+                let mut s = st.borrow_mut();
+                s.gen_kind = 4; // Impulsion Ø
+                s.gen_active = true;
+                w.set_gen_kind(4);
+                w.set_gen_active(true);
+                if let Some(ref e) = eng {
+                    e.send(AudioCommand::SetGenerator {
+                        active: true,
+                        kind: SignalKind::PolarityPulse,
+                        freq_hz: 1000.0,
+                        level_dbfs: -12.0,
+                    });
+                }
+            }
+        });
+    }
+    {
         let w_w = win.as_weak();
         win.on_recalc_field(move || {
             if let Some(w) = w_w.upgrade() {
@@ -1101,6 +1370,11 @@ fn main() -> Result<(), slint::PlatformError> {
                         let hist_v: Vec<(f32, f32)> = s.pitch_history.iter().copied().collect();
                         render_voice_pianoroll(&mut s.s_voix, &hist_v, target_midi);
                         w.set_voix_canvas(s.s_voix.to_image());
+                        let vm = analyze_voice_history(&hist_v, 30.0);
+                        w.set_vibrato_rate_text(format!("{} Hz", fmt_comma(vm.vibrato_rate_hz, 1)).into());
+                        w.set_vibrato_depth_text(format!("±{} cents", fmt_comma(vm.vibrato_depth_cents, 0)).into());
+                        w.set_voice_stability_text(format!("{} %", fmt_comma(vm.stability_pct, 0)).into());
+                        w.set_voice_key_text(vm.detected_key_fr.into());
                     }
                 }
             } else if page == 1 && tel.stems_playing {
@@ -1159,6 +1433,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 w.set_lufs_m_text(fmt_comma(snap.lufs_m, 1).into());
                 w.set_lufs_s_text(fmt_comma(snap.lufs_s, 1).into());
                 w.set_lufs_i_text(fmt_comma(snap.lufs_i, 1).into());
+                let (corr, bal) = stereo_phase_correlation(&lbuf[..2048.min(lbuf.len())], &rbuf[..2048.min(rbuf.len())]);
+                render_phase_correlator(&mut s.s_phase, corr, bal);
+                w.set_phase_img(s.s_phase.to_image());
+                w.set_phase_corr_text(format!("{}{}", if corr >= 0.0 { "+" } else { "" }, fmt_comma(corr, 2)).into());
+                w.set_phase_bal_text(if bal.abs() < 0.04 { "Centre (0,00)".into() } else { format!("{} {}", if bal > 0.0 { "R" } else { "L" }, fmt_comma(bal.abs(), 2)).into() });
             }
 
             s.analysis_l = lbuf;

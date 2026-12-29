@@ -4,7 +4,7 @@ use std::f32::consts::TAU;
 
 use crate::{
     acoustics::{adat_capacity, delay_from_distance_m, speaker_headroom},
-    analysis::YinPitchDetector,
+    analysis::{analyze_voice_history, stereo_phase_correlation, YinPitchDetector},
     dynamics::{measure_true_peak_4x_linear, LimiterMode, TruePeakMasterLimiter},
     fft::RtaAnalyzer,
     generator::{DroneSynth, MetronomeEngine, SignalGenerator, SignalKind, Subdivision, TimeSignature},
@@ -176,4 +176,28 @@ fn field_calculators_exact() {
     assert_eq!(adat_capacity(96_000, 1).channels_per_fiber, 4);
     let h = speaker_headroom(300.0, 8.0, 95.0, 1.0);
     assert!(h.spl_at_1m > 119.0);
+}
+
+#[test]
+fn phase_correlation_and_voice_vibrato_metrics() {
+    let sig: Vec<f32> = (0..2048).map(|i| (i as f32 * 0.05).sin()).collect();
+    let inv: Vec<f32> = sig.iter().map(|x| -x).collect();
+    let (c_mono, b_mono) = stereo_phase_correlation(&sig, &sig);
+    assert!((c_mono - 1.0).abs() < 0.001);
+    assert!(b_mono.abs() < 0.001);
+    let (c_inv, _) = stereo_phase_correlation(&sig, &inv);
+    assert!((c_inv - (-1.0)).abs() < 0.001);
+
+    // 6 Hz vibrato sampled at 30 Hz
+    let hist: Vec<(f32, f32)> = (0..60)
+        .map(|i| {
+            let t = i as f32 / 30.0;
+            let m = 62.0 + (t * TAU * 6.0).sin() * 0.35; // D4 +/- 35 cents
+            (m, 5.0)
+        })
+        .collect();
+    let vm = analyze_voice_history(&hist, 30.0);
+    assert!(vm.vibrato_rate_hz >= 4.5 && vm.vibrato_rate_hz <= 7.5, "got {} Hz", vm.vibrato_rate_hz);
+    assert!(vm.vibrato_depth_cents > 20.0);
+    assert!(vm.stability_pct > 95.0);
 }

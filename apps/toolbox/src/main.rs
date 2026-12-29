@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use core_workers::{
-    available_packs, current_process_memory_mb, is_process_running, load_config,
-    query_system_memory, save_config, ThemeMode,
+    available_packs, find_process_pids, focus_process_window, is_process_running, load_config,
+    query_system_memory, save_config, suite_memory_summary, ThemeMode,
 };
 use slint::{Image, ModelRc, Timer, TimerMode, VecModel};
 
@@ -158,16 +158,19 @@ fn build_models(filter: &str) -> (ModelRc<AppRowData>, ModelRc<AppRowData>, usiz
 }
 
 fn refresh_state(win: &ToolboxWindow, filter: &str) {
-    let (inst, avail, running_count) = build_models(filter);
+    let (inst, avail, _) = build_models(filter);
     win.set_installed_apps(inst);
     win.set_available_apps(avail);
-    let mem = current_process_memory_mb();
-    let app_label = if running_count <= 1 {
-        format!("{running_count} application ouverte")
+    let app_exes: Vec<&str> = CATALOG.iter().map(|c| c.bin_name).collect();
+    let (running_count, total_ws_mb) = suite_memory_summary(&app_exes);
+    let footer = if running_count == 0 {
+        format!("0 application ouverte · {total_ws_mb:.0} Mo Toolbox")
+    } else if running_count == 1 {
+        format!("1 application ouverte · {total_ws_mb:.0} Mo utilisés")
     } else {
-        format!("{running_count} applications ouvertes")
+        format!("{running_count} applications ouvertes · {total_ws_mb:.0} Mo utilisés")
     };
-    win.set_footer_text(format!("{app_label} · {:.0} Mo Toolbox", mem.working_set_mb).into());
+    win.set_footer_text(footer.into());
     let sys = query_system_memory();
     win.set_sys_mem_text(
         format!(
@@ -227,6 +230,21 @@ fn main() -> Result<(), slint::PlatformError> {
     win.on_launch_app(move |id| {
         if let Some(w) = w_launch.upgrade() {
             if let Some(item) = CATALOG.iter().find(|c| c.id == id.as_str()) {
+                let existing = find_process_pids(item.bin_name);
+                if let Some(&pid) = existing.first() {
+                    if focus_process_window(pid) {
+                        w.set_status_banner(
+                            format!("{} déjà ouvert — fenêtre mise au premier plan.", item.name)
+                                .into(),
+                        );
+                    } else {
+                        w.set_status_banner(
+                            format!("{} est déjà en cours d'exécution (PID {pid}).", item.name)
+                                .into(),
+                        );
+                    }
+                    return;
+                }
                 if let Some(path) = sibling_binary(item.bin_name) {
                     match Command::new(path).spawn() {
                         Ok(_) => w.set_status_banner(format!("{} lancé.", item.name).into()),

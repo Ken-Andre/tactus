@@ -80,6 +80,13 @@ export struct StemRow {
     swatch: color,
 }
 
+export struct CacheRow {
+    hash: string,
+    title: string,
+    meta: string,
+    size-text: string,
+}
+
 component NavItem inherits Rectangle {
     in property <string> label;
     in property <bool> active;
@@ -184,10 +191,10 @@ component ActionBtn inherits Rectangle {
 export component OutilsWindow inherits Window {
     title: "Tactus Outils";
     icon: @image-url("../../../assets-bundled/icons/app_outils.png");
-    preferred-width: 1280px;
-    preferred-height: 760px;
-    min-width: 1024px;
-    min-height: 640px;
+    preferred-width: 1180px;
+    preferred-height: 690px;
+    min-width: 960px;
+    min-height: 600px;
     background: TactusTheme.bg-canvas;
     default-font-family: TactusTheme.font-sans;
 
@@ -213,6 +220,11 @@ export component OutilsWindow inherits Window {
     in-out property <int> vocalise-idx: 0;
     in property <bool> vocalise-playing: false;
     in property <string> timbre-summary: "Fondamentale : 220 Hz · Formants stables · Vibrato : 0,0 Hz";
+    in property <string> vibrato-rate-text: "0,0 Hz";
+    in property <string> vibrato-depth-text: "±0 cents";
+    in property <string> voice-stability-text: "—";
+    in property <string> voice-key-text: "—";
+    in property <string> analyzed-file-key: "Aucun fichier analysé";
 
     // === Family 1: SÉPARATION ===
     in property <image> stems-canvas;
@@ -231,6 +243,7 @@ export component OutilsWindow inherits Window {
     in property <string> sep-guitar-label: "Guitare · x-2-4-2-3-2";
     in property <[StemRow]> stems-rows: [];
     in property <[ChordCell]> chord-cells: [];
+    in property <[CacheRow]> cache-entries: [];
     in property <string> sep-cache-info: "Cache : 1 morceau · DSP 4 pistes hors ligne";
 
     // === Family 2: PRATIQUE ===
@@ -244,6 +257,7 @@ export component OutilsWindow inherits Window {
     in-out property <int> loop-semi: 0;
     in-out property <float> loop-a: 0.25;
     in-out property <float> loop-b: 0.72;
+    in-out property <int> loop-place-mode: 0; // 0=A, 1=B
     in property <string> tuner-note: "Mi2";
     in property <string> tuner-freq: "82,4 Hz";
     in property <string> tuner-cents: "−1 cent";
@@ -265,6 +279,9 @@ export component OutilsWindow inherits Window {
     // === Family 3: TROUSSE ===
     in property <image> rta-img;
     in property <image> meters-img;
+    in property <image> phase-img;
+    in property <string> phase-corr-text: "+1,00";
+    in property <string> phase-bal-text: "Centre (0,00)";
     in-out property <float> rta-cursor-hz: 250;
     in property <string> tp-max-text: "−60,0";
     in property <string> lufs-m-text: "−70,0";
@@ -286,16 +303,23 @@ export component OutilsWindow inherits Window {
     callback toggle-vocalise();
     callback next-vocalise();
     callback audition-note(int);
+    callback piano-clicked(float, float);
+    callback analyze-key-file();
     callback import-audio();
     callback export-midi-xml();
     callback toggle-stems-play();
     callback toggle-stems-loop();
+    callback seek-stems(float);
     callback stem-solo(int);
     callback stem-mute(int);
     callback stem-level(int, float);
     callback select-chord-bar(int);
     callback change-sep-transpose(int);
+    callback delete-cache-item(string);
+    callback clear-cache();
     callback toggle-looper-play();
+    callback import-looper-audio();
+    callback looper-waveform-clicked(float);
     callback looper-params-changed();
     callback toggle-metro();
     callback tap-tempo();
@@ -303,14 +327,17 @@ export component OutilsWindow inherits Window {
     callback select-metro-sig(int);
     callback select-metro-subdiv(int);
     callback select-cof-key(int);
+    callback cof-clicked(float, float);
     callback toggle-drone();
     callback toggle-gen();
     callback gen-params-changed();
+    callback send-polarity-pulse();
     callback reset-peak-hold();
     callback toggle-loopback();
     callback recalc-field();
     callback toggle-theme();
     callback rta-cursor-changed(float);
+    callback rta-clicked(float);
 
     HorizontalLayout {
         // === LEFT NAVIGATION RAIL ===
@@ -503,11 +530,11 @@ export component OutilsWindow inherits Window {
             // === PAGE 0: VOIX ===
             if root.active-page == 0 : VerticalLayout {
                 vertical-stretch: 1;
-                padding-left: 26px;
-                padding-right: 26px;
-                padding-top: 16px;
-                padding-bottom: 16px;
-                spacing: 14px;
+                padding-left: 22px;
+                padding-right: 22px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 10px;
 
                 // Measured tessiture strip
                 Rectangle {
@@ -624,10 +651,10 @@ export component OutilsWindow inherits Window {
                     }
                 }
 
-                // Bottom 2 cards: Vocalises + Guided Listening Piano (2+3 exact)
-                HorizontalLayout {
-                    height: 224px;
-                    spacing: 14px;
+                // Bottom 2 cards: Vocalises + Guided Listening Piano (2+3 exact) OR Timbre/Key Finder
+                if root.sub-tab < 2 : HorizontalLayout {
+                    height: 202px;
+                    spacing: 12px;
 
                     Rectangle {
                         horizontal-stretch: 1;
@@ -636,22 +663,22 @@ export component OutilsWindow inherits Window {
                         border-width: 1px;
                         border-color: TactusTheme.border-default;
                         VerticalLayout {
-                            padding: 15px;
-                            spacing: 6px;
-                            Text { text: "Programme de vocalises"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; }
+                            padding: 13px;
+                            spacing: 5px;
+                            Text { text: "Programme de vocalises"; font-size: 13px; font-weight: 600; color: TactusTheme.text-primary; }
                             for v[idx] in [
                                 "Sirène ascendante · verrouillée sur ta tessiture",
                                 "Gamme sur « ou » · verrouillée sur ta tessiture",
                                 "Arpège majeur · verrouillé sur ta tessiture",
                                 "Trille de lèvres · verrouillé sur ta tessiture",
                             ] : Rectangle {
-                                height: 28px;
+                                height: 26px;
                                 border-radius: 5px;
                                 background: root.vocalise-idx == idx ? TactusTheme.accent-tint : transparent;
                                 Text {
                                     x: 10px;
                                     text: v;
-                                    font-size: 12px;
+                                    font-size: 11.5px;
                                     font-weight: root.vocalise-idx == idx ? 600 : 400;
                                     color: root.vocalise-idx == idx ? TactusTheme.accent : TactusTheme.text-secondary;
                                     vertical-alignment: center;
@@ -682,22 +709,31 @@ export component OutilsWindow inherits Window {
                         border-width: 1px;
                         border-color: TactusTheme.border-default;
                         VerticalLayout {
-                            padding: 15px;
-                            spacing: 10px;
+                            padding: 13px;
+                            spacing: 8px;
                             HorizontalLayout {
-                                Text { text: "Écoute guidée"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; }
-                                Text { text: "Clavier exact 2+3"; font-family: TactusTheme.font-mono; font-size: 10.5px; color: TactusTheme.text-muted; vertical-alignment: center; }
+                                Text { text: "Écoute guidée"; font-size: 13px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; }
+                                Text { text: "Clique une touche (2+3)"; font-family: TactusTheme.font-mono; font-size: 10px; color: TactusTheme.text-muted; vertical-alignment: center; }
                             }
-                            Image {
-                                source: root.voix-piano;
-                                height: 108px;
-                                image-fit: contain;
+                            Rectangle {
+                                height: 102px;
+                                Image {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    source: root.voix-piano;
+                                    image-fit: fill;
+                                }
+                                TouchArea {
+                                    clicked => {
+                                        root.piano-clicked(self.mouse-x / max(1px, self.width), self.mouse-y / max(1px, self.height));
+                                    }
+                                }
                             }
                             HorizontalLayout {
-                                spacing: 10px;
+                                spacing: 8px;
                                 alignment: start;
                                 ActionBtn {
-                                    label: "▶ Écouter La3";
+                                    label: "▶ La3";
                                     clicked => { root.audition-note(57); }
                                 }
                                 ActionBtn {
@@ -706,11 +742,88 @@ export component OutilsWindow inherits Window {
                                 }
                                 Text {
                                     text: root.timbre-summary;
-                                    font-size: 11px;
+                                    font-size: 10.5px;
                                     color: TactusTheme.text-muted;
                                     vertical-alignment: center;
                                     overflow: elide;
                                 }
+                            }
+                        }
+                    }
+                }
+
+                if root.sub-tab >= 2 : HorizontalLayout {
+                    height: 202px;
+                    spacing: 12px;
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: TactusTheme.radius-card;
+                        background: TactusTheme.bg-surface;
+                        border-width: 1px;
+                        border-color: TactusTheme.border-default;
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 10px;
+                            Text { text: "Timbre, vibrato et stabilité"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Rectangle {
+                                    horizontal-stretch: 1; height: 76px; border-radius: 8px; background: TactusTheme.bg-surface-subtle; border-width: 1px; border-color: TactusTheme.border-default;
+                                    VerticalLayout {
+                                        padding: 10px; alignment: center; spacing: 3px;
+                                        Text { text: "Fréquence vibrato"; font-size: 11px; color: TactusTheme.text-muted; }
+                                        Text { text: root.vibrato-rate-text; font-family: TactusTheme.font-mono; font-size: 20px; font-weight: 600; color: TactusTheme.text-primary; }
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1; height: 76px; border-radius: 8px; background: TactusTheme.bg-surface-subtle; border-width: 1px; border-color: TactusTheme.border-default;
+                                    VerticalLayout {
+                                        padding: 10px; alignment: center; spacing: 3px;
+                                        Text { text: "Amplitude vibrato"; font-size: 11px; color: TactusTheme.text-muted; }
+                                        Text { text: root.vibrato-depth-text; font-family: TactusTheme.font-mono; font-size: 20px; font-weight: 600; color: TactusTheme.text-primary; }
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1; height: 76px; border-radius: 8px; background: TactusTheme.bg-surface-subtle; border-width: 1px; border-color: TactusTheme.border-default;
+                                    VerticalLayout {
+                                        padding: 10px; alignment: center; spacing: 3px;
+                                        Text { text: "Stabilité (±15 c)"; font-size: 11px; color: TactusTheme.text-muted; }
+                                        Text { text: root.voice-stability-text; font-family: TactusTheme.font-mono; font-size: 20px; font-weight: 600; color: TactusTheme.status-ok; }
+                                    }
+                                }
+                            }
+                            Text { text: "Mesure calculée en temps réel sur l'historique YIN (zéro analogie : fréquence en Hz et écart en cents)."; font-size: 11px; color: TactusTheme.text-muted; wrap: word-wrap; }
+                        }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: TactusTheme.radius-card;
+                        background: TactusTheme.bg-surface;
+                        border-width: 1px;
+                        border-color: TactusTheme.border-default;
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 10px;
+                            Text { text: "Trouveur de tonalité (Key Finder)"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; }
+                            Rectangle {
+                                height: 64px; border-radius: 8px; background: TactusTheme.accent-tint; border-width: 1px; border-color: TactusTheme.accent;
+                                HorizontalLayout {
+                                    padding: 12px; alignment: space-between;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Text { text: "Tonalité estimée (voix)"; font-size: 11px; color: TactusTheme.text-secondary; }
+                                        Text { text: root.voice-key-text; font-size: 20px; font-weight: 600; color: TactusTheme.accent; }
+                                    }
+                                    Text { text: root.analyzed-file-key; font-family: TactusTheme.font-mono; font-size: 11px; color: TactusTheme.text-secondary; vertical-alignment: center; }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                alignment: start;
+                                ActionBtn { label: "Analyser un fichier audio…"; primary: true; clicked => { root.analyze-key-file(); } }
+                                Text { text: "Analyse FFT chroma hors ligne"; font-size: 11px; color: TactusTheme.text-muted; vertical-alignment: center; }
                             }
                         }
                     }
@@ -720,11 +833,11 @@ export component OutilsWindow inherits Window {
             // === PAGE 1: SÉPARATION ET PARTITIONS ===
             if root.active-page == 1 : VerticalLayout {
                 vertical-stretch: 1;
-                padding-left: 26px;
-                padding-right: 26px;
-                padding-top: 14px;
-                padding-bottom: 14px;
-                spacing: 12px;
+                padding-left: 22px;
+                padding-right: 22px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 10px;
 
                 // File header bar
                 Rectangle {
@@ -834,10 +947,24 @@ export component OutilsWindow inherits Window {
                                 }
                             }
                             Rectangle { width: 1px; background: TactusTheme.optical-divider; }
-                            Image {
+                            Rectangle {
                                 horizontal-stretch: 1;
-                                source: root.stems-canvas;
-                                image-fit: fill;
+                                Image {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    source: root.stems-canvas;
+                                    image-fit: fill;
+                                }
+                                TouchArea {
+                                    clicked => {
+                                        root.seek-stems(self.mouse-x / max(1px, self.width));
+                                    }
+                                    moved => {
+                                        if (self.pressed) {
+                                            root.seek-stems(self.mouse-x / max(1px, self.width));
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -872,10 +999,10 @@ export component OutilsWindow inherits Window {
                     }
                 }
 
-                // Bottom 2 cards: 2x4 Chord Grid + Guitar/Piano Voicing
-                HorizontalLayout {
-                    height: 220px;
-                    spacing: 14px;
+                // Bottom 2 cards: 2x4 Chord Grid + Guitar/Piano Voicing OR Disk Cache Manager
+                if root.sub-tab < 3 : HorizontalLayout {
+                    height: 196px;
+                    spacing: 12px;
 
                     Rectangle {
                         horizontal-stretch: 1;
@@ -965,16 +1092,59 @@ export component OutilsWindow inherits Window {
                         }
                     }
                 }
+
+                if root.sub-tab == 3 : Rectangle {
+                    height: 196px;
+                    border-radius: TactusTheme.radius-card;
+                    background: TactusTheme.bg-surface;
+                    border-width: 1px;
+                    border-color: TactusTheme.border-default;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 8px;
+                        HorizontalLayout {
+                            Text { text: "Cache disque des analyses et stems"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; vertical-alignment: center; }
+                            Text { text: root.sep-cache-info; font-family: TactusTheme.font-mono; font-size: 11px; color: TactusTheme.text-muted; vertical-alignment: center; }
+                            Rectangle { width: 12px; }
+                            ActionBtn { label: "Vider le cache"; clicked => { root.clear-cache(); } }
+                        }
+                        Rectangle { height: 1px; background: TactusTheme.border-default; }
+                        for ce in root.cache-entries : Rectangle {
+                            height: 36px;
+                            border-radius: 6px;
+                            background: TactusTheme.bg-surface-subtle;
+                            border-width: 1px;
+                            border-color: TactusTheme.border-default;
+                            HorizontalLayout {
+                                padding-left: 12px; padding-right: 10px; spacing: 12px;
+                                Text { text: ce.title; font-size: 12px; font-weight: 600; color: TactusTheme.text-primary; width: 260px; vertical-alignment: center; overflow: elide; }
+                                Text { text: ce.meta; font-family: TactusTheme.font-mono; font-size: 11px; color: TactusTheme.text-secondary; horizontal-stretch: 1; vertical-alignment: center; }
+                                Text { text: ce.size-text; font-family: TactusTheme.font-mono; font-size: 11px; color: TactusTheme.text-muted; width: 70px; horizontal-alignment: right; vertical-alignment: center; }
+                                Rectangle {
+                                    width: 76px; height: 24px; y: 6px; border-radius: 5px;
+                                    border-width: 1px; border-color: TactusTheme.accent; background: TactusTheme.accent-tint;
+                                    Text { text: "Supprimer"; font-size: 11px; color: TactusTheme.accent; horizontal-alignment: center; vertical-alignment: center; }
+                                    TouchArea { clicked => { root.delete-cache-item(ce.hash); } }
+                                }
+                            }
+                        }
+                        if root.cache-entries.length == 0 : Text {
+                            text: "Cache vide — importe un fichier audio pour mettre ses pistes en cache local.";
+                            font-size: 12px;
+                            color: TactusTheme.text-muted;
+                        }
+                    }
+                }
             }
 
             // === PAGE 2: PRATIQUE QUOTIDIENNE ===
             if root.active-page == 2 : VerticalLayout {
                 vertical-stretch: 1;
-                padding-left: 26px;
-                padding-right: 26px;
-                padding-top: 16px;
-                padding-bottom: 16px;
-                spacing: 14px;
+                padding-left: 22px;
+                padding-right: 22px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 10px;
 
                 // Optical Dark Bay: 68% Looper / 32% Optical Tuner
                 Rectangle {
@@ -992,27 +1162,59 @@ export component OutilsWindow inherits Window {
                             Rectangle {
                                 height: 38px;
                                 HorizontalLayout {
-                                    padding-left: 18px; padding-right: 18px; alignment: space-between;
-                                    Text { text: root.loop-file + "  ·  48 kHz"; font-size: 12.5px; color: TactusTheme.optical-text; vertical-alignment: center; }
-                                    Text { text: root.loop-range-text; font-family: TactusTheme.font-mono; font-size: 11.5px; color: TactusTheme.accent; vertical-alignment: center; }
+                                    padding-left: 14px; padding-right: 14px; spacing: 10px;
+                                    Text { text: root.loop-file + " · 48 kHz"; font-size: 12px; color: TactusTheme.optical-text; vertical-alignment: center; overflow: elide; }
+                                    Rectangle {
+                                        width: 78px; height: 24px; y: 7px; border-radius: 5px;
+                                        background: #22201d; border-width: 1px; border-color: #3a3630;
+                                        Text { text: "Importer…"; font-size: 11px; color: #eae6de; horizontal-alignment: center; vertical-alignment: center; }
+                                        TouchArea { clicked => { root.import-looper-audio(); } }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Text { text: root.loop-range-text; font-family: TactusTheme.font-mono; font-size: 11px; color: TactusTheme.accent; vertical-alignment: center; }
                                 }
                             }
-                            Image {
+                            Rectangle {
                                 vertical-stretch: 1;
-                                source: root.looper-canvas;
-                                image-fit: fill;
+                                Image {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    source: root.looper-canvas;
+                                    image-fit: fill;
+                                }
+                                TouchArea {
+                                    clicked => {
+                                        root.looper-waveform-clicked(self.mouse-x / max(1px, self.width));
+                                    }
+                                }
                             }
                             Rectangle {
-                                height: 50px;
+                                height: 48px;
                                 background: TactusTheme.optical-bar;
                                 Rectangle { y: 0px; height: 1px; background: TactusTheme.optical-divider; }
                                 HorizontalLayout {
-                                    padding-left: 16px; padding-right: 16px; spacing: 12px;
+                                    padding-left: 14px; padding-right: 14px; spacing: 8px;
                                     ActionBtn {
                                         y: (parent.height - 32px) / 2;
-                                        label: root.loop-playing ? "⏸ Pause" : "▶ Lire boucle";
+                                        label: root.loop-playing ? "⏸ Pause" : "▶ Lire";
                                         primary: true;
                                         clicked => { root.toggle-looper-play(); }
+                                    }
+                                    Rectangle {
+                                        width: 56px; height: 26px; y: (parent.height - 26px) / 2; border-radius: 5px;
+                                        background: root.loop-place-mode == 0 ? TactusTheme.accent-tint : #22201d;
+                                        border-width: 1px;
+                                        border-color: root.loop-place-mode == 0 ? TactusTheme.accent : #35322d;
+                                        Text { text: "Poser A"; font-size: 10.5px; color: root.loop-place-mode == 0 ? TactusTheme.accent : #eae6de; horizontal-alignment: center; vertical-alignment: center; }
+                                        TouchArea { clicked => { root.loop-place-mode = 0; } }
+                                    }
+                                    Rectangle {
+                                        width: 56px; height: 26px; y: (parent.height - 26px) / 2; border-radius: 5px;
+                                        background: root.loop-place-mode == 1 ? TactusTheme.accent-tint : #22201d;
+                                        border-width: 1px;
+                                        border-color: root.loop-place-mode == 1 ? TactusTheme.accent : #35322d;
+                                        Text { text: "Poser B"; font-size: 10.5px; color: root.loop-place-mode == 1 ? TactusTheme.accent : #eae6de; horizontal-alignment: center; vertical-alignment: center; }
+                                        TouchArea { clicked => { root.loop-place-mode = 1; } }
                                     }
                                     Text { text: "Vitesse"; font-size: 11px; color: #8e887e; vertical-alignment: center; }
                                     TactusSlider {
@@ -1076,8 +1278,8 @@ export component OutilsWindow inherits Window {
 
                 // Bottom 2 cards: Metronome 6/8 + Circle of Fifths & Drone
                 HorizontalLayout {
-                    height: 244px;
-                    spacing: 14px;
+                    height: 218px;
+                    spacing: 12px;
 
                     Rectangle {
                         horizontal-stretch: 1;
@@ -1182,7 +1384,16 @@ export component OutilsWindow inherits Window {
                             HorizontalLayout {
                                 spacing: 16px;
                                 alignment: center;
-                                Image { source: root.cof-img; width: 176px; height: 176px; image-fit: contain; }
+                                Rectangle {
+                                    width: 164px;
+                                    height: 164px;
+                                    Image { source: root.cof-img; width: parent.width; height: parent.height; image-fit: contain; }
+                                    TouchArea {
+                                        clicked => {
+                                            root.cof-clicked(self.mouse-x / max(1px, self.width), self.mouse-y / max(1px, self.height));
+                                        }
+                                    }
+                                }
                                 VerticalLayout {
                                     horizontal-stretch: 1;
                                     alignment: center;
@@ -1254,10 +1465,24 @@ export component OutilsWindow inherits Window {
                                     TouchArea { clicked => { root.reset-peak-hold(); } }
                                 }
                             }
-                            Image {
+                            Rectangle {
                                 vertical-stretch: 1;
-                                source: root.rta-img;
-                                image-fit: fill;
+                                Image {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    source: root.rta-img;
+                                    image-fit: fill;
+                                }
+                                TouchArea {
+                                    clicked => {
+                                        root.rta-clicked(self.mouse-x / max(1px, self.width));
+                                    }
+                                    moved => {
+                                        if (self.pressed) {
+                                            root.rta-clicked(self.mouse-x / max(1px, self.width));
+                                        }
+                                    }
+                                }
                             }
                             HorizontalLayout {
                                 spacing: 10px;
@@ -1320,10 +1545,10 @@ export component OutilsWindow inherits Window {
                     }
                 }
 
-                // Bottom 2 cards: Signal Generator + Field Calculators
-                HorizontalLayout {
-                    height: 198px;
-                    spacing: 14px;
+                // Bottom 2 cards: Signal Generator + Field Calculators OR Phase Tester
+                if root.sub-tab != 2 : HorizontalLayout {
+                    height: 186px;
+                    spacing: 12px;
 
                     Rectangle {
                         horizontal-stretch: 1;
@@ -1430,6 +1655,46 @@ export component OutilsWindow inherits Window {
                                 Text { text: "Ampli (W)"; font-size: 12px; color: TactusTheme.text-primary; width: 92px; vertical-alignment: center; }
                                 LineEdit { width: 78px; text <=> root.calc-watts; edited(_) => { root.recalc-field(); } }
                                 Text { text: root.calc-spl-out; font-family: TactusTheme.font-mono; font-size: 11.5px; font-weight: 600; color: TactusTheme.text-primary; horizontal-stretch: 1; horizontal-alignment: right; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                }
+
+                if root.sub-tab == 2 : Rectangle {
+                    height: 186px;
+                    border-radius: TactusTheme.radius-card;
+                    background: TactusTheme.bg-surface;
+                    border-width: 1px;
+                    border-color: TactusTheme.border-default;
+                    HorizontalLayout {
+                        padding: 16px;
+                        spacing: 18px;
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            border-radius: 8px;
+                            background: TactusTheme.optical-bg;
+                            border-width: 1px;
+                            border-color: TactusTheme.optical-divider;
+                            clip: true;
+                            Image { width: parent.width; height: parent.height; source: root.phase-img; image-fit: fill; }
+                        }
+                        VerticalLayout {
+                            width: 280px;
+                            alignment: space-between;
+                            spacing: 8px;
+                            Text { text: "Testeur de phase et polarité"; font-size: 13.5px; font-weight: 600; color: TactusTheme.text-primary; }
+                            HorizontalLayout {
+                                Text { text: "Corrélation L/R"; font-size: 12px; color: TactusTheme.text-secondary; horizontal-stretch: 1; }
+                                Text { text: root.phase-corr-text; font-family: TactusTheme.font-mono; font-size: 18px; font-weight: 600; color: TactusTheme.text-primary; }
+                            }
+                            HorizontalLayout {
+                                Text { text: "Équilibre"; font-size: 12px; color: TactusTheme.text-secondary; horizontal-stretch: 1; }
+                                Text { text: root.phase-bal-text; font-family: TactusTheme.font-mono; font-size: 12.5px; color: TactusTheme.text-primary; }
+                            }
+                            ActionBtn {
+                                label: "Envoyer Impulsion Ø";
+                                primary: true;
+                                clicked => { root.send-polarity-pulse(); }
                             }
                         }
                     }

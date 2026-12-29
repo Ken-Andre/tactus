@@ -160,7 +160,7 @@ export component ToolboxWindow inherits Window {
     title: "Tactus Toolbox";
     icon: @image-url("../../../assets-bundled/icons/app_toolbox.png");
     preferred-width: 440px;
-    preferred-height: 740px;
+    preferred-height: 680px;
     min-width: 380px;
     min-height: 560px;
     background: TactusTheme.bg-canvas;
@@ -579,16 +579,18 @@ export component ToolboxWindow inherits Window {
         if !root.show-settings && root.active-tab == 0 : ScrollView {
             vertical-stretch: 1;
             VerticalLayout {
+                alignment: start;
                 padding-left: 16px;
                 padding-right: 16px;
-                padding-top: 14px;
-                padding-bottom: 14px;
-                spacing: 14px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 12px;
 
                 // Section: Installées
                 if root.installed-apps.length > 0 : VerticalLayout {
-                    spacing: 8px;
+                    spacing: 6px;
                     HorizontalLayout {
+                        height: 20px;
                         padding-left: 2px;
                         padding-right: 2px;
                         Text {
@@ -597,11 +599,13 @@ export component ToolboxWindow inherits Window {
                             font-weight: 600;
                             color: TactusTheme.text-secondary;
                             horizontal-stretch: 1;
+                            vertical-alignment: center;
                         }
                         Text {
                             text: "Tout à jour";
                             font-size: 11.5px;
                             color: TactusTheme.text-muted;
+                            vertical-alignment: center;
                         }
                     }
                     Rectangle {

@@ -310,7 +310,10 @@ fn glyph_5x7(ch: char) -> [u8; 7] {
         'n' => [0b00000, 0b00000, 0b11110, 0b10001, 0b10001, 0b10001, 0b10001],
         'o' => [0b00000, 0b00000, 0b01110, 0b10001, 0b10001, 0b10001, 0b01110],
         'p' => [0b00000, 0b00000, 0b11110, 0b10001, 0b11110, 0b10000, 0b10000],
+        'q' => [0b00000, 0b00000, 0b01111, 0b10001, 0b01111, 0b00001, 0b00001],
         'r' => [0b00000, 0b00000, 0b10110, 0b11001, 0b10000, 0b10000, 0b10000],
+        '(' => [0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010],
+        ')' => [0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000],
         's' => [0b00000, 0b00000, 0b01111, 0b10000, 0b01110, 0b00001, 0b11110],
         't' => [0b01000, 0b01000, 0b11100, 0b01000, 0b01000, 0b01001, 0b00110],
         'u' => [0b00000, 0b00000, 0b10001, 0b10001, 0b10001, 0b10011, 0b01101],
@@ -997,4 +1000,94 @@ pub fn render_circle_of_fifths(surf: &mut Surface, selected_idx: usize, dark: bo
     let ck = &CIRCLE_OF_FIFTHS[sel];
     surf.draw_text_centered(cx.round() as i32, cy.round() as i32 - 8, ck.major_fr, text_main, 1);
     surf.draw_text_centered(cx.round() as i32, cy.round() as i32 + 3, ck.signature, OPTICAL_MUTED, 1);
+}
+
+/// 10. Stereo phase correlation (`-1 .. +1`) and L/R balance bar inside dark optical bay.
+pub fn render_phase_correlator(surf: &mut Surface, corr: f32, balance: f32) {
+    let w = surf.w as i32;
+    let h = surf.h as i32;
+    surf.clear(OPTICAL_BG);
+
+    let pad_x = 28;
+    let bw = (w - pad_x * 2).max(40);
+    let bar_y = 28;
+    let bar_h = 22;
+
+    // Correlation bar zones: [-1..0] vermilion, [0..+0.3] amber, [+0.3..+1] forest
+    let mid_x = pad_x + bw / 2;
+    let amb_x = pad_x + ((bw as f32) * 0.65).round() as i32;
+    surf.fill_rect(pad_x, bar_y, mid_x - pad_x, bar_h, Rgb::hex(0x361C14));
+    surf.fill_rect(mid_x, bar_y, amb_x - mid_x, bar_h, Rgb::hex(0x362814));
+    surf.fill_rect(amb_x, bar_y, pad_x + bw - amb_x, bar_h, Rgb::hex(0x162E23));
+    surf.stroke_rect(pad_x, bar_y, bw, bar_h, OPTICAL_LINE);
+
+    // Labels
+    surf.draw_text(pad_x, 12, "Correlation de phase (L/R)", OPTICAL_MUTED, 1);
+    surf.draw_text(pad_x, bar_y + bar_h + 6, "-1.0", Rgb::hex(0xE57A52), 1);
+    surf.draw_text_centered(mid_x, bar_y + bar_h + 6, "0", OPTICAL_MUTED, 1);
+    surf.draw_text_right(pad_x + bw, bar_y + bar_h + 6, "+1.0", FOREST_BRIGHT, 1);
+
+    // Center tick
+    surf.vline(mid_x, bar_y, bar_y + bar_h - 1, Rgb::hex(0x524E47));
+
+    // Active indicator needle
+    let c = corr.clamp(-1.0, 1.0);
+    let ix = pad_x + (((c + 1.0) * 0.5) * bw as f32).round() as i32;
+    let ic = if c < 0.0 {
+        VERMILION
+    } else if c < 0.3 {
+        AMBER
+    } else {
+        FOREST_BRIGHT
+    };
+    surf.fill_rect(ix - 3, bar_y - 3, 6, bar_h + 6, ic);
+
+    // Balance L / C / R bar below
+    let by = (h - 32).max(bar_y + bar_h + 26);
+    let bh = 12;
+    surf.fill_rect(pad_x, by, bw, bh, Rgb::hex(0x1C1A18));
+    surf.stroke_rect(pad_x, by, bw, bh, OPTICAL_LINE);
+    surf.vline(mid_x, by, by + bh - 1, Rgb::hex(0x524E47));
+    let bx = pad_x + (((balance.clamp(-1.0, 1.0) + 1.0) * 0.5) * bw as f32).round() as i32;
+    let (f0, f1) = if bx >= mid_x { (mid_x, bx) } else { (bx, mid_x) };
+    surf.fill_rect(f0, by + 2, (f1 - f0).max(2), bh - 4, TEAL_BRIGHT);
+    surf.draw_text(pad_x, by - 12, "Equilibre L", OPTICAL_MUTED, 1);
+    surf.draw_text_right(pad_x + bw, by - 12, "R", OPTICAL_MUTED, 1);
+}
+
+/// Exact hit-testing matching `render_piano_keyboard` (2 octaves Do3..Si4, MIDI 48..71).
+pub fn piano_hit_test_midi(norm_x: f32, norm_y: f32) -> u8 {
+    const WHITE_MIDI: [u8; 14] = [48, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71];
+    const BLACK_AFTER: [(usize, u8); 10] = [
+        (0, 49), (1, 51), (3, 54), (4, 56), (5, 58),
+        (7, 61), (8, 63), (10, 66), (11, 68), (12, 70),
+    ];
+    let nx = norm_x.clamp(0.0, 0.9999);
+    let ny = norm_y.clamp(0.0, 1.0);
+    if ny <= 0.60 {
+        let kx = nx * 14.0;
+        for &(idx, m) in &BLACK_AFTER {
+            let center = (idx + 1) as f32;
+            if (kx - center).abs() <= 0.31 {
+                return m;
+            }
+        }
+    }
+    let wi = ((nx * 14.0).floor() as usize).min(13);
+    WHITE_MIDI[wi]
+}
+
+/// Exact sector hit-testing matching `render_circle_of_fifths` (`0..11`).
+pub fn cof_hit_test_index(norm_x: f32, norm_y: f32) -> Option<usize> {
+    let dx = norm_x - 0.5;
+    let dy = norm_y - 0.5;
+    let dist = (dx * dx + dy * dy).sqrt();
+    if !(0.15..=0.49).contains(&dist) {
+        return None;
+    }
+    let mut deg = dy.atan2(dx).to_degrees() + 90.0;
+    if deg < 0.0 {
+        deg += 360.0;
+    }
+    Some((((deg + 15.0) % 360.0) / 30.0).floor() as usize % 12)
 }

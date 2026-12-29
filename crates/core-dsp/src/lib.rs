@@ -16,7 +16,10 @@ pub use acoustics::{
     adat_capacity, delay_from_distance_m, room_axial_modes, speaker_headroom, AdatBudget,
     DelayResult, RoomModes, SpeakerHeadroom,
 };
-pub use analysis::{classify_voice_range, freq_to_note, PitchResult, YinPitchDetector};
+pub use analysis::{
+    analyze_voice_history, classify_voice_range, freq_to_note, stereo_phase_correlation,
+    PitchResult, VoiceMetrics, YinPitchDetector,
+};
 pub use biquad::{Biquad, BiquadKind, Hpf24};
 pub use dynamics::{measure_true_peak_4x_linear, LimiterMode, TruePeakMasterLimiter};
 pub use fft::{RtaAnalyzer, FFT_SIZE, RTA_BINS};

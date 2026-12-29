@@ -142,3 +142,114 @@ pub fn classify_voice_range(freq_hz: f32) -> &'static str {
         "Soprano (C4–C6)"
     }
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VoiceMetrics {
+    pub vibrato_rate_hz: f32,
+    pub vibrato_depth_cents: f32,
+    pub stability_pct: f32,
+    pub detected_key_fr: String,
+}
+
+/// Analyze recent `(midi_float, abs_cents_off)` pitch samples for vibrato, stability, and key.
+pub fn analyze_voice_history(history_midi: &[(f32, f32)], update_hz: f32) -> VoiceMetrics {
+    let valid: Vec<(f32, f32)> = history_midi
+        .iter()
+        .copied()
+        .filter(|&(m, _)| m >= 30.0 && m.is_finite())
+        .collect();
+    if valid.len() < 6 {
+        return VoiceMetrics {
+            vibrato_rate_hz: 0.0,
+            vibrato_depth_cents: 0.0,
+            stability_pct: 0.0,
+            detected_key_fr: "—".into(),
+        };
+    }
+
+    // Pitch-class histogram -> best major key match
+    let mut hist = [0.0_f32; 12];
+    let mut in_tune = 0usize;
+    for &(m, c) in &valid {
+        let pc = (m.round() as i32).rem_euclid(12) as usize;
+        hist[pc] += 1.0;
+        if c.abs() <= 15.0 {
+            in_tune += 1;
+        }
+    }
+    const MAJOR: [usize; 7] = [0, 2, 4, 5, 7, 9, 11];
+    let mut best_key = 0usize;
+    let mut best_score = -1.0_f32;
+    for r in 0..12 {
+        let s: f32 = MAJOR.iter().map(|&iv| hist[(r + iv) % 12]).sum();
+        if s > best_score {
+            best_score = s;
+            best_key = r;
+        }
+    }
+
+    // Vibrato rate & depth on the detrended residual over the latest window (up to 60 samples)
+    let tail_start = valid.len().saturating_sub(60);
+    let tail = &valid[tail_start..];
+    let mean_m = tail.iter().map(|&(m, _)| m).sum::<f32>() / tail.len() as f32;
+    let mut dev_sq = 0.0_f32;
+    let mut crossings = 0usize;
+    let mut prev_sign = tail[0].0 - mean_m;
+    for &(m, _) in &tail[1..] {
+        let d = m - mean_m;
+        dev_sq += d * d;
+        if (prev_sign <= 0.0 && d > 0.0) || (prev_sign >= 0.0 && d < 0.0) {
+            crossings += 1;
+        }
+        prev_sign = d;
+    }
+    let dur_s = (tail.len() as f32 / update_hz.max(1.0)).max(0.1);
+    let vibrato_rate_hz = (crossings as f32 * 0.5) / dur_s;
+    let rms_semi = (dev_sq / (tail.len() - 1).max(1) as f32).sqrt();
+    let vibrato_depth_cents = (rms_semi * 1.4142 * 100.0).clamp(0.0, 250.0);
+    let stability_pct = (in_tune as f32 / valid.len() as f32 * 100.0).clamp(0.0, 100.0);
+
+    VoiceMetrics {
+        vibrato_rate_hz: if vibrato_depth_cents >= 6.0 {
+            vibrato_rate_hz.clamp(0.0, 14.0)
+        } else {
+            0.0
+        },
+        vibrato_depth_cents,
+        stability_pct,
+        detected_key_fr: format!("{} majeur", NOTE_NAMES_FR[best_key]),
+    }
+}
+
+/// Stereo phase correlation `(-1.0 .. +1.0)` and L/R energy balance `(-1.0 .. +1.0)`.
+pub fn stereo_phase_correlation(left: &[f32], right: &[f32]) -> (f32, f32) {
+    let n = left.len().min(right.len());
+    if n == 0 {
+        return (1.0, 0.0);
+    }
+    let mut num = 0.0_f64;
+    let mut den_l = 0.0_f64;
+    let mut den_r = 0.0_f64;
+    for i in 0..n {
+        let l = if left[i].is_finite() { left[i] as f64 } else { 0.0 };
+        let r = if right[i].is_finite() { right[i] as f64 } else { 0.0 };
+        num += l * r;
+        den_l += l * l;
+        den_r += r * r;
+    }
+    let denom = (den_l * den_r).sqrt();
+    let corr = if denom > 1e-12 {
+        (num / denom).clamp(-1.0, 1.0) as f32
+    } else {
+        1.0
+    };
+    let rms_l = (den_l / n as f64).sqrt();
+    let rms_r = (den_r / n as f64).sqrt();
+    let bal_den = rms_l + rms_r;
+    let balance = if bal_den > 1e-9 {
+        ((rms_r - rms_l) / bal_den).clamp(-1.0, 1.0) as f32
+    } else {
+        0.0
+    };
+    (corr, balance)
+}

@@ -127,9 +127,9 @@ pub fn process_memory_mb(_pid: u32) -> ProcessMemoryInfo {
     ProcessMemoryInfo::default()
 }
 
-/// Zero-spawn process check via Win32 Toolhelp32 snapshot (never forks `tasklist.exe`).
+/// Return all running PIDs whose executable name matches `exe_name` (case-insensitive).
 #[cfg(windows)]
-pub fn is_process_running(exe_name: &str) -> bool {
+pub fn find_process_pids(exe_name: &str) -> Vec<u32> {
     const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
     const INVALID_HANDLE_VALUE: *mut core::ffi::c_void = -1isize as *mut core::ffi::c_void;
 
@@ -155,14 +155,14 @@ pub fn is_process_running(exe_name: &str) -> bool {
     }
 
     let target = exe_name.to_lowercase();
+    let mut pids = Vec::new();
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snap.is_null() || snap == INVALID_HANDLE_VALUE {
-            return false;
+            return pids;
         }
         let mut entry = std::mem::zeroed::<ProcessEntry32W>();
         entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
-        let mut found = false;
         if Process32FirstW(snap, &mut entry) != 0 {
             loop {
                 let len = entry
@@ -172,8 +172,7 @@ pub fn is_process_running(exe_name: &str) -> bool {
                     .unwrap_or(entry.sz_exe_file.len());
                 let name = String::from_utf16_lossy(&entry.sz_exe_file[..len]).to_lowercase();
                 if name == target {
-                    found = true;
-                    break;
+                    pids.push(entry.th32_process_id);
                 }
                 if Process32NextW(snap, &mut entry) == 0 {
                     break;
@@ -181,11 +180,83 @@ pub fn is_process_running(exe_name: &str) -> bool {
             }
         }
         CloseHandle(snap);
-        found
     }
+    pids
 }
 
 #[cfg(not(windows))]
-pub fn is_process_running(_exe_name: &str) -> bool {
+pub fn find_process_pids(_exe_name: &str) -> Vec<u32> {
+    Vec::new()
+}
+
+/// Zero-spawn process check via Win32 Toolhelp32 snapshot (never forks `tasklist.exe`).
+pub fn is_process_running(exe_name: &str) -> bool {
+    !find_process_pids(exe_name).is_empty()
+}
+
+/// Restore and bring to foreground the first visible top-level window belonging to `pid`.
+#[cfg(windows)]
+pub fn focus_process_window(pid: u32) -> bool {
+    struct SearchCtx {
+        target_pid: u32,
+        found_hwnd: isize,
+    }
+    const SW_RESTORE: i32 = 9;
+    extern "system" {
+        fn EnumWindows(
+            cb: extern "system" fn(isize, isize) -> i32,
+            lparam: isize,
+        ) -> i32;
+        fn GetWindowThreadProcessId(hwnd: isize, lpdw_process_id: *mut u32) -> u32;
+        fn IsWindowVisible(hwnd: isize) -> i32;
+        fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
+        fn SetForegroundWindow(hwnd: isize) -> i32;
+    }
+    extern "system" fn enum_cb(hwnd: isize, lparam: isize) -> i32 {
+        let ctx = unsafe { &mut *(lparam as *mut SearchCtx) };
+        let mut wpid = 0u32;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, &mut wpid);
+            if wpid == ctx.target_pid && IsWindowVisible(hwnd) != 0 {
+                ctx.found_hwnd = hwnd;
+                return 0; // stop enumerating
+            }
+        }
+        1
+    }
+
+    let mut ctx = SearchCtx {
+        target_pid: pid,
+        found_hwnd: 0,
+    };
+    unsafe {
+        EnumWindows(enum_cb, (&mut ctx as *mut SearchCtx) as isize);
+        if ctx.found_hwnd != 0 {
+            ShowWindow(ctx.found_hwnd, SW_RESTORE);
+            SetForegroundWindow(ctx.found_hwnd);
+            return true;
+        }
+    }
     false
+}
+
+#[cfg(not(windows))]
+pub fn focus_process_window(_pid: u32) -> bool {
+    false
+}
+
+/// Returns `(running_child_app_count, total_working_set_mb_including_toolbox)`.
+pub fn suite_memory_summary(app_exes: &[&str]) -> (usize, f32) {
+    let mut total_ws = current_process_memory_mb().working_set_mb;
+    let mut running_apps = 0usize;
+    for exe in app_exes {
+        let pids = find_process_pids(exe);
+        if !pids.is_empty() {
+            running_apps += 1;
+            for pid in pids {
+                total_ws += process_memory_mb(pid).working_set_mb;
+            }
+        }
+    }
+    (running_apps, total_ws)
 }
