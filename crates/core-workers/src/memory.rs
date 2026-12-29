@@ -245,6 +245,52 @@ pub fn focus_process_window(_pid: u32) -> bool {
     false
 }
 
+/// Returns `(left, top, width, height)` of the primary monitor work area (excluding taskbar) in physical pixels.
+#[cfg(windows)]
+pub fn primary_work_area() -> Option<(i32, i32, i32, i32)> {
+    #[repr(C)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    const SPI_GETWORKAREA: u32 = 0x0030;
+    extern "system" {
+        fn SystemParametersInfoW(
+            ui_action: u32,
+            ui_param: u32,
+            pv_param: *mut core::ffi::c_void,
+            f_win_ini: u32,
+        ) -> i32;
+    }
+    let mut rect = Rect {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    unsafe {
+        if SystemParametersInfoW(
+            SPI_GETWORKAREA,
+            0,
+            (&mut rect as *mut Rect) as *mut core::ffi::c_void,
+            0,
+        ) != 0
+            && rect.right > rect.left
+            && rect.bottom > rect.top
+        {
+            return Some((rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top));
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+pub fn primary_work_area() -> Option<(i32, i32, i32, i32)> {
+    None
+}
+
 /// Returns `(running_child_app_count, total_working_set_mb_including_toolbox)`.
 pub fn suite_memory_summary(app_exes: &[&str]) -> (usize, f32) {
     let mut total_ws = current_process_memory_mb().working_set_mb;

@@ -81,13 +81,13 @@ impl SignalGenerator {
                 self.phase = (self.phase + self.freq_hz / self.sample_rate).fract();
                 s
             }
-            SignalKind::WhiteNoise => self.next_white() * 0.5,
+            SignalKind::WhiteNoise => self.next_white(),
             SignalKind::PinkNoise => {
                 let w = self.next_white() * 0.25;
                 self.pink[0] = 0.997 * self.pink[0] + w * 0.029;
                 self.pink[1] = 0.985 * self.pink[1] + w * 0.032;
                 self.pink[2] = 0.950 * self.pink[2] + w * 0.048;
-                (self.pink[0] + self.pink[1] + self.pink[2] + w * 0.28) * 1.4
+                ((self.pink[0] + self.pink[1] + self.pink[2] + w * 0.28) * 3.1).clamp(-1.0, 1.0)
             }
             SignalKind::Sweep => {
                 let frac = (self.pos as f32 / (self.sample_rate * 4.0)).fract();
@@ -333,8 +333,6 @@ pub struct DroneSynth {
     active: bool,
     base_freq_hz: f32,
     phase_root: f32,
-    phase_fifth: f32,
-    phase_oct: f32,
     gain: f32,
 }
 
@@ -345,8 +343,6 @@ impl DroneSynth {
             active: false,
             base_freq_hz: 73.416, // D2
             phase_root: 0.0,
-            phase_fifth: 0.0,
-            phase_oct: 0.0,
             gain: 0.0,
         }
     }
@@ -363,14 +359,13 @@ impl DroneSynth {
         if self.gain < 1e-4 {
             return 0.0;
         }
-        let f = self.base_freq_hz;
-        let s1 = (self.phase_root * TAU).sin() * 0.58 + (self.phase_root * 2.0 * TAU).sin() * 0.14;
-        let s2 = (self.phase_fifth * TAU).sin() * 0.18;
-        let s3 = (self.phase_oct * TAU).sin() * 0.10;
-        self.phase_root = (self.phase_root + f / self.sample_rate).fract();
-        self.phase_fifth = (self.phase_fifth + (f * 1.498_307) / self.sample_rate).fract();
-        self.phase_oct = (self.phase_oct + (f * 2.0) / self.sample_rate).fract();
-        (s1 + s2 + s3) * self.gain
+        let p = self.phase_root;
+        let s = (p * TAU).sin() * 0.66
+            + (p * 2.0 * TAU).sin() * 0.20
+            + (p * 3.0 * TAU).sin() * 0.10
+            + (p * 4.0 * TAU).sin() * 0.04;
+        self.phase_root = (p + self.base_freq_hz / self.sample_rate).fract();
+        s * self.gain
     }
 }
 

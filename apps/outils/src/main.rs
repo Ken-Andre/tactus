@@ -29,7 +29,7 @@ use core_ui::{
 };
 use core_workers::{
     cache_summary, clear_all_cache, current_process_memory_mb, delete_cache_entry,
-    list_cache_entries, load_config, read_json_cache, save_config, write_json_cache, ThemeMode,
+    list_cache_entries, load_config, save_config, write_json_cache, ThemeMode,
 };
 use slint::{Color, ModelRc, Timer, TimerMode, VecModel};
 
@@ -223,10 +223,21 @@ fn sync_separation_ui(win: &OutilsWindow, st: &mut AppState) {
     win.set_stems_canvas(st.s_stems.to_image());
 
     let cs = cache_summary();
+    let size_str = if cs.total_bytes < 1024 * 1024 {
+        format!("{} Ko", (cs.total_bytes + 1023) / 1024)
+    } else {
+        format!("{:.1} Mo", cs.total_mb).replace('.', ",")
+    };
     win.set_sep_cache_info(
-        format!("Cache : {} morceau(x) ({:.1} Mo)", cs.track_count, cs.total_mb)
-            .replace('.', ",")
-            .into(),
+        format!("Cache : {} morceau(x) ({size_str})", cs.track_count).into(),
+    );
+    win.set_sep_time(
+        format!(
+            "{} / {}",
+            fmt_time(st.last_sep_pos * st.sep_report.duration_s),
+            fmt_time(st.sep_report.duration_s)
+        )
+        .into(),
     );
     let rows: Vec<CacheRow> = list_cache_entries()
         .into_iter()
@@ -349,8 +360,7 @@ fn main() -> Result<(), slint::PlatformError> {
         sr,
         demo_hash.clone(),
     );
-    let mut demo_report: SeparationReport =
-        read_json_cache(&demo_hash, "report.json").unwrap_or_else(|| separated.report.clone());
+    let mut demo_report: SeparationReport = separated.report.clone();
     // Use the exact known progression & BPM on the built-in demo song so bar 4 is Bm7 @ 92 BPM
     demo_report.bpm = 92;
     demo_report.chords = demo_chords;
@@ -1379,22 +1389,30 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             } else if page == 1 && tel.stems_playing {
                 s.last_sep_pos = tel.stems_pos_frac;
-                let envs = [
-                    s.sep_report.env_vocal.as_slice(),
-                    s.sep_report.env_bass.as_slice(),
-                    s.sep_report.env_drums.as_slice(),
-                    s.sep_report.env_other.as_slice(),
-                ];
-                render_stems_bay(&mut s.s_stems, envs, &s.sep_report.chords, s.last_sep_pos);
-                w.set_stems_canvas(s.s_stems.to_image());
-                w.set_sep_time(
-                    format!(
-                        "{} / {}",
-                        fmt_time(s.last_sep_pos * s.sep_report.duration_s),
-                        fmt_time(s.sep_report.duration_s)
-                    )
-                    .into(),
-                );
+                let n_chords = s.sep_report.chords.len().max(1);
+                let cur_bar = ((s.last_sep_pos * n_chords as f32) as usize)
+                    .min(n_chords.saturating_sub(1).min(7));
+                if cur_bar != s.sep_selected_bar {
+                    s.sep_selected_bar = cur_bar;
+                    sync_separation_ui(&w, s);
+                } else {
+                    let envs = [
+                        s.sep_report.env_vocal.as_slice(),
+                        s.sep_report.env_bass.as_slice(),
+                        s.sep_report.env_drums.as_slice(),
+                        s.sep_report.env_other.as_slice(),
+                    ];
+                    render_stems_bay(&mut s.s_stems, envs, &s.sep_report.chords, s.last_sep_pos);
+                    w.set_stems_canvas(s.s_stems.to_image());
+                    w.set_sep_time(
+                        format!(
+                            "{} / {}",
+                            fmt_time(s.last_sep_pos * s.sep_report.duration_s),
+                            fmt_time(s.sep_report.duration_s)
+                        )
+                        .into(),
+                    );
+                }
             } else if page == 2 {
                 if tel.looper_playing {
                     render_ab_looper(&mut s.s_looper, &s.looper_env, s.looper_a, s.looper_b, tel.looper_pos_frac);
@@ -1409,13 +1427,15 @@ fn main() -> Result<(), slint::PlatformError> {
                     );
                 }
                 if has_energy {
-                    if let Some(pr) = s.yin.detect(&lbuf, 0.16) {
-                        w.set_tuner_note(format!("{}{}", pr.note_name_fr, pr.octave).into());
-                        w.set_tuner_freq(format!("{} Hz", fmt_comma(pr.freq_hz, 1)).into());
-                        w.set_tuner_cents(format!("{} cents", fmt_comma(pr.cents_off, 0)).into());
-                        w.set_tuner_in_tune(pr.cents_off.abs() <= 8.0);
-                        render_tuner_arc(&mut s.s_tuner, pr.cents_off, true);
-                        w.set_tuner_img(s.s_tuner.to_image());
+                    if let Some(pr) = s.yin.detect(&lbuf, 0.10) {
+                        if pr.confidence >= 0.88 {
+                            w.set_tuner_note(format!("{}{}", pr.note_name_fr, pr.octave).into());
+                            w.set_tuner_freq(format!("{} Hz", fmt_comma(pr.freq_hz, 1)).into());
+                            w.set_tuner_cents(format!("{} cents", fmt_comma(pr.cents_off, 0)).into());
+                            w.set_tuner_in_tune(pr.cents_off.abs() <= 8.0);
+                            render_tuner_arc(&mut s.s_tuner, pr.cents_off, true);
+                            w.set_tuner_img(s.s_tuner.to_image());
+                        }
                     }
                 }
             } else if page == 3 && has_energy {

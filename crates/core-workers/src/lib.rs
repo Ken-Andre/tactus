@@ -13,7 +13,7 @@ pub use cache::{
 pub use config::{config_path, load_config, save_config, TactusConfig, ThemeMode};
 pub use memory::{
     current_process_memory_mb, find_process_pids, focus_process_window, is_process_running,
-    process_memory_mb, query_system_memory, suite_memory_summary, ProcessMemoryInfo,
-    SystemMemoryInfo, ONNX_MIN_FREE_MB,
+    primary_work_area, process_memory_mb, query_system_memory, suite_memory_summary,
+    ProcessMemoryInfo, SystemMemoryInfo, ONNX_MIN_FREE_MB,
 };
 pub use packs::{available_packs, OfflinePack};

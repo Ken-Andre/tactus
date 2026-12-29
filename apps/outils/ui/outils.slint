@@ -231,11 +231,11 @@ export component OutilsWindow inherits Window {
     in property <image> guitar-img;
     in property <image> sep-piano-img;
     in property <string> sep-file-title: "Cantique_Demo_48kHz.wav";
-    in property <string> sep-file-meta: "00:21 · 92 BPM · Ré majeur";
+    in property <string> sep-file-meta: "00:10 · 92 BPM · Ré majeur";
     in property <string> sep-badge: "En cache disque · 0 Mo IA au repos";
     in property <bool> sep-playing: false;
     in property <bool> sep-loop: true;
-    in property <string> sep-time: "00:00 / 00:21";
+    in property <string> sep-time: "00:00 / 00:10";
     in property <string> sep-key-orig: "Ré";
     in-out property <int> sep-transpose: 0;
     in property <string> sep-active-chord: "Bm7";
@@ -981,7 +981,7 @@ export component OutilsWindow inherits Window {
                                     width: 82px; height: 26px; y: (parent.height - 26px) / 2; border-radius: 5px;
                                     background: root.sep-playing ? TactusTheme.accent : #262420;
                                     border-width: 1px; border-color: root.sep-playing ? TactusTheme.accent-hover : #35322d;
-                                    Text { text: root.sep-playing ? "⏸ Pause" : "▶ Lecture"; font-size: 11.5px; color: #f4f1ea; horizontal-alignment: center; vertical-alignment: center; }
+                                    Text { text: root.sep-playing ? "‖ Pause" : "▶ Lecture"; font-size: 11.5px; color: #f4f1ea; horizontal-alignment: center; vertical-alignment: center; }
                                     TouchArea { clicked => { root.toggle-stems-play(); } }
                                 }
                                 Rectangle {
@@ -1196,7 +1196,7 @@ export component OutilsWindow inherits Window {
                                     padding-left: 14px; padding-right: 14px; spacing: 8px;
                                     ActionBtn {
                                         y: (parent.height - 32px) / 2;
-                                        label: root.loop-playing ? "⏸ Pause" : "▶ Lire";
+                                        label: root.loop-playing ? "‖ Pause" : "▶ Lire";
                                         primary: true;
                                         clicked => { root.toggle-looper-play(); }
                                     }

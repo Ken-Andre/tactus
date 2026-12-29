@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use core_workers::{
     available_packs, find_process_pids, focus_process_window, is_process_running, load_config,
-    query_system_memory, save_config, suite_memory_summary, ThemeMode,
+    primary_work_area, query_system_memory, save_config, suite_memory_summary, ThemeMode,
 };
 use slint::{Image, ModelRc, Timer, TimerMode, VecModel};
 
@@ -344,5 +344,17 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    win.run()
+    win.show()?;
+    if let Some((wl, wt, ww, wh)) = primary_work_area() {
+        let scale = win.window().scale_factor().max(1.0);
+        let sz = win.window().size();
+        // Slint may report uninitialized/min size right after show(); floor with scaled preferred outer size.
+        let win_w = (sz.width as i32).max((456.0 * scale).round() as i32);
+        let win_h = (sz.height as i32).max((678.0 * scale).round() as i32);
+        let x = wl + ((ww - win_w) / 2).max(16);
+        let y = wt + ((wh - win_h) / 2).max(16);
+        win.window().set_position(slint::PhysicalPosition::new(x, y));
+    }
+    slint::run_event_loop()?;
+    win.hide()
 }

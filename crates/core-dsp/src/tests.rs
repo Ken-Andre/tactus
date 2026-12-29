@@ -201,3 +201,38 @@ fn phase_correlation_and_voice_vibrato_metrics() {
     assert!(vm.vibrato_depth_cents > 20.0);
     assert!(vm.stability_pct > 95.0);
 }
+
+#[test]
+fn drone_sol2_yin_exact() {
+    let sr = 48_000.0;
+    let mut drone = DroneSynth::new(sr);
+    drone.configure(true, 98.0);
+    let buf: Vec<f32> = (0..8192).map(|_| drone.next_sample()).collect();
+    let mut det = YinPitchDetector::new(sr);
+    let res = det.detect(&buf[4096..], 0.12).expect("Sol2 drone detected");
+    assert!(
+        (res.freq_hz - 98.0).abs() <= 0.4,
+        "expected 98.0 +/- 0.4 Hz, got {:.2} Hz",
+        res.freq_hz
+    );
+    assert!(
+        res.cents_off.abs() <= 2.0,
+        "expected |cents| <= 2.0, got {:.2} cents",
+        res.cents_off
+    );
+}
+
+#[test]
+fn pink_noise_calibrated_peak() {
+    let sr = 48_000.0;
+    let mut gen = SignalGenerator::new(sr);
+    gen.configure(SignalKind::PinkNoise, 1000.0, -20.0);
+    let peak = (0..48_000)
+        .map(|_| gen.next_sample().abs())
+        .fold(0.0_f32, f32::max);
+    let peak_db = lin_to_db(peak);
+    assert!(
+        (-22.5..=-18.5).contains(&peak_db),
+        "expected pink noise peak in [-22.5, -18.5] dBFS, got {peak_db:.2} dBFS"
+    );
+}
