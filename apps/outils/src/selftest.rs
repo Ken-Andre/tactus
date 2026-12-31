@@ -8,7 +8,7 @@ use core_dsp::{
     generator::{DroneSynth, MetronomeEngine, SignalGenerator, SignalKind, Subdivision, TimeSignature, VocalisePlayer},
     looper::ABLooper,
     separation::{
-        export_midi, export_musicxml, guitar_voicing_for, separate_stems_dsp,
+        export_chordpro, export_midi, export_musicxml, guitar_voicing_for, separate_stems_dsp,
         synthesize_demo_guitar_loop, synthesize_demo_song,
     },
 };
@@ -74,6 +74,7 @@ pub fn run_self_test(out_dir: &Path) -> Result<(), String> {
     write_wav24_stereo(&out_dir.join("stem_batterie.wav"), &stems.drums_l, &stems.drums_r, sr)?;
     export_midi(&demo_chords, 92, &out_dir.join("export.mid"))?;
     export_musicxml(&demo_chords, "Cantique Demo", 2, 92, &out_dir.join("export.musicxml"))?;
+    export_chordpro(&demo_chords, "Cantique Demo", "Ré majeur", 92, 0, 0, &out_dir.join("export.cho"))?;
 
     // 8. SharedPixelBuffer rendering benchmark (50 iterations per canvas, realistic pixel dimensions)
     let mut s_voix = Surface::new(760, 290);

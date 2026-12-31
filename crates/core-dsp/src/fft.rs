@@ -16,6 +16,9 @@ pub struct RtaAnalyzer {
     mag_db: Vec<f32>,
     live_curve: [f32; RTA_BINS],
     peak_curve: [f32; RTA_BINS],
+    snap_a: Option<[f32; RTA_BINS]>,
+    snap_b: Option<[f32; RTA_BINS]>,
+    smoothing_mode: u8, // 0=1/12 oct, 1=1/6 oct, 2=1/3 oct
     bin_freqs: Vec<f32>,
     rta_freqs: [f32; RTA_BINS],
     bit_rev: Vec<usize>,
@@ -82,6 +85,9 @@ impl RtaAnalyzer {
             mag_db: vec![-90.0_f32; half + 1],
             live_curve: [-90.0; RTA_BINS],
             peak_curve: [-90.0; RTA_BINS],
+            snap_a: None,
+            snap_b: None,
+            smoothing_mode: 0,
             bin_freqs,
             rta_freqs,
             bit_rev,
@@ -104,6 +110,53 @@ impl RtaAnalyzer {
 
     pub fn reset_peak_hold(&mut self) {
         self.peak_curve = self.live_curve;
+    }
+
+    pub fn set_smoothing(&mut self, mode: u8) {
+        self.smoothing_mode = mode.min(2);
+    }
+
+    pub fn save_snapshot(&mut self, slot: usize) {
+        if slot == 0 {
+            self.snap_a = Some(self.live_curve);
+        } else {
+            self.snap_b = Some(self.live_curve);
+        }
+    }
+
+    pub fn snapshot(&self, slot: usize) -> Option<&[f32; RTA_BINS]> {
+        if slot == 0 {
+            self.snap_a.as_ref()
+        } else {
+            self.snap_b.as_ref()
+        }
+    }
+
+    /// Detect top 3 narrow feedback-prone peaks > +6 dB above their local +/- 6-bin neighborhood.
+    pub fn detect_feedback_peaks(&self) -> Vec<(f32, f32)> {
+        let mut cands = Vec::new();
+        for i in 6..(RTA_BINS - 6) {
+            let v = self.live_curve[i];
+            if v < -50.0 {
+                continue;
+            }
+            if v <= self.live_curve[i - 1] || v < self.live_curve[i + 1] {
+                continue;
+            }
+            let neigh = 0.5 * (self.live_curve[i - 6] + self.live_curve[i + 6]);
+            if v - neigh >= 6.0 {
+                cands.push((self.rta_freqs[i], v));
+            }
+        }
+        cands.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        cands.truncate(3);
+        cands
+    }
+
+    pub fn decay_live(&mut self, db_step: f32) {
+        for v in &mut self.live_curve {
+            *v = (*v - db_step).max(-90.0);
+        }
     }
 
     pub fn push_samples(&mut self, samples: &[f32]) {
@@ -159,12 +212,17 @@ impl RtaAnalyzer {
             };
         }
 
-        // Map to 160 log-spaced RTA bins (20 Hz..20 kHz) with peak-preserving bin aggregation
+        // Map to 160 log-spaced RTA bins (20 Hz..20 kHz) with selectable fractional-octave smoothing
         let bin_hz = self.sample_rate / n as f32;
+        let (lo_mul, hi_mul) = match self.smoothing_mode {
+            1 => (0.8909_f32, 1.1225_f32), // 1/6 oct
+            2 => (0.7937_f32, 1.2599_f32), // 1/3 oct
+            _ => (0.9439_f32, 1.0595_f32), // 1/12 oct
+        };
         for i in 0..RTA_BINS {
             let fc = self.rta_freqs[i];
-            let f_lo = fc * 0.94387; // ~1/12 oct half-band
-            let f_hi = fc * 1.05946;
+            let f_lo = fc * lo_mul;
+            let f_hi = fc * hi_mul;
             let k0 = ((f_lo / bin_hz).floor() as usize).clamp(1, half);
             let k1 = ((f_hi / bin_hz).ceil() as usize).clamp(k0, half);
 

@@ -6,8 +6,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use core_workers::{
-    available_packs, find_process_pids, focus_process_window, is_process_running, load_config,
-    primary_work_area, query_system_memory, save_config, suite_memory_summary, ThemeMode,
+    available_packs, cache_summary, count_win32_audio_devices, find_process_pids,
+    focus_process_window, is_process_running, load_config, primary_work_area,
+    query_system_memory, save_config, suite_memory_summary, windows_prefers_dark_mode, ThemeMode,
 };
 use slint::{Image, ModelRc, Timer, TimerMode, VecModel};
 
@@ -65,7 +66,7 @@ const CATALOG: [CatalogItem; 7] = [
         name: "Academy",
         version: "0.1.0",
         bin_name: "tactus-academy.exe",
-        description: "Cursus acoustique, mixage et harmonie (0→maîtrise)",
+        description: "Cursus acoustique, mixage et harmonie",
         installed: false,
         icon_bytes: include_bytes!("../../../assets-bundled/icons/app_academy.svg"),
     },
@@ -132,7 +133,11 @@ fn build_models(filter: &str) -> (ModelRc<AppRowData>, ModelRc<AppRowData>, usiz
             false
         };
         let icon = Image::load_from_svg_data(item.icon_bytes).unwrap_or_default();
-        let meta = format!("{} · {}", item.version, file_size_mb_label(item.bin_name));
+        let meta = if item.id == "outils" {
+            format!("{} · {} · Voix, séparation, pratique", item.version, file_size_mb_label(item.bin_name))
+        } else {
+            format!("{} · {}", item.version, file_size_mb_label(item.bin_name))
+        };
         let row = AppRowData {
             id: item.id.into(),
             name: item.name.into(),
@@ -172,11 +177,21 @@ fn refresh_state(win: &ToolboxWindow, filter: &str) {
     };
     win.set_footer_text(footer.into());
     let sys = query_system_memory();
+    let (in_devs, out_devs) = count_win32_audio_devices();
+    let cs = cache_summary();
+    let cache_lbl = if cs.total_bytes < 1024 * 1024 {
+        format!("{} Ko", (cs.total_bytes + 1023) / 1024)
+    } else {
+        format!("{:.1} Mo", cs.total_mb).replace('.', ",")
+    };
     win.set_sys_mem_text(
         format!(
-            "RAM libre : {} / {} Mo · ONNX : {}",
+            "RAM libre : {} / {} Mo · Audio : {} E / {} S · Cache : {} · ONNX : {}",
             sys.available_mb,
             sys.total_mb,
+            in_devs,
+            out_devs,
+            cache_lbl,
             if sys.onnx_worker_allowed {
                 "autorisé"
             } else {
@@ -206,8 +221,13 @@ fn main() -> Result<(), slint::PlatformError> {
         ThemeMode::Auto => 1,
         ThemeMode::Dark => 2,
     };
+    let is_dark = match cfg.theme {
+        ThemeMode::Dark => true,
+        ThemeMode::Light => false,
+        ThemeMode::Auto => windows_prefers_dark_mode(),
+    };
     win.set_theme_choice(theme_choice);
-    win.set_dark_mode(matches!(cfg.theme, ThemeMode::Dark));
+    win.set_dark_mode(is_dark);
     win.set_reduced_motion(cfg.reduced_motion);
     win.set_show_onboarding(cfg.show_onboarding);
 
@@ -257,6 +277,26 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    let w_qp = win.as_weak();
+    win.on_launch_outils_page(move |page| {
+        if let Some(w) = w_qp.upgrade() {
+            let existing = find_process_pids("tactus-outils.exe");
+            if let Some(&pid) = existing.first() {
+                let _ = focus_process_window(pid);
+                w.set_status_banner("Outils déjà ouvert — fenêtre mise au premier plan.".into());
+                return;
+            }
+            if let Some(path) = sibling_binary("tactus-outils.exe") {
+                match Command::new(path).args(["--page", page.as_str()]).spawn() {
+                    Ok(_) => w.set_status_banner(format!("Outils ouvert sur {page}.").into()),
+                    Err(e) => w.set_status_banner(format!("Erreur lancement : {e}").into()),
+                }
+            } else {
+                w.set_status_banner("tactus-outils.exe introuvable dans le dossier.".into());
+            }
+        }
+    });
+
     let w_inst = win.as_weak();
     win.on_install_app(move |id| {
         if let Some(w) = w_inst.upgrade() {
@@ -281,7 +321,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 "notes" => w.set_status_banner("Outils 0.1.0 : Voix, Séparation DSP, Pratique, Trousse.".into()),
                 "logs" => {
                     let dir = core_workers::cache_dir();
-                    w.set_status_banner(format!("Données locales : {}", dir.display()).into());
+                    let _ = std::fs::create_dir_all(&dir);
+                    #[cfg(target_os = "windows")]
+                    {
+                        let _ = Command::new("explorer.exe").arg(&dir).spawn();
+                    }
+                    w.set_status_banner(format!("Dossier ouvert : {}", dir.display()).into());
                 }
                 "uninstall" => {
                     w.set_status_banner("Outils 0.1.0 est le module pilote actif (désinstallation désactivée).".into());
@@ -300,7 +345,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 1 => ThemeMode::Auto,
                 _ => ThemeMode::Light,
             };
-            w.set_dark_mode(matches!(mode, ThemeMode::Dark));
+            let dark = match mode {
+                ThemeMode::Dark => true,
+                ThemeMode::Light => false,
+                ThemeMode::Auto => windows_prefers_dark_mode(),
+            };
+            w.set_dark_mode(dark);
             let mut c = load_config();
             c.theme = mode;
             let _ = save_config(&c);
@@ -314,6 +364,17 @@ fn main() -> Result<(), slint::PlatformError> {
             w.set_reduced_motion(next);
             let mut c = load_config();
             c.reduced_motion = next;
+            let _ = save_config(&c);
+        }
+    });
+
+    let w_tob = win.as_weak();
+    win.on_toggle_onboarding(move || {
+        if let Some(w) = w_tob.upgrade() {
+            let next = !w.get_show_onboarding();
+            w.set_show_onboarding(next);
+            let mut c = load_config();
+            c.show_onboarding = next;
             let _ = save_config(&c);
         }
     });

@@ -7,6 +7,17 @@ export struct ChordCell {
     active: bool,
 }
 
+export struct VocaliseCardData {
+    idx: int,
+    title: string,
+    desc: string,
+}
+
+export struct ProfileRowData {
+    name: string,
+    meta: string,
+}
+
 export struct StemRow {
     name: string,
     db-text: string,
@@ -220,31 +231,41 @@ export component Chip inherits Rectangle {
     in property <string> label;
     in property <bool> active: false;
     in property <bool> accent-style: false;
+    in property <bool> dark-bay: false;
+    in property <bool> dimmed: false;
     callback clicked();
 
     height: 26px;
-    min-width: 34px;
+    min-width: 30px;
     border-radius: 6px;
-    background: root.active
-        ? (root.accent-style ? TactusTheme.accent-tint : TactusTheme.text-primary)
-        : (ta.has-hover ? TactusTheme.bg-track : TactusTheme.bg-surface-subtle);
+    opacity: root.dimmed ? 0.48 : 1.0;
+    background: root.dark-bay
+        ? (root.active ? #331c13 : (ta.has-hover ? #2b2824 : #22201d))
+        : (root.active
+            ? (root.accent-style ? TactusTheme.accent-tint : TactusTheme.text-primary)
+            : (ta.has-hover ? TactusTheme.bg-track : TactusTheme.bg-surface-subtle));
     border-width: 1px;
-    border-color: root.active
-        ? (root.accent-style ? TactusTheme.accent : TactusTheme.text-primary)
-        : TactusTheme.border-default;
+    border-color: root.dark-bay
+        ? (root.active ? TactusTheme.accent : #3a3630)
+        : (root.active
+            ? (root.accent-style ? TactusTheme.accent : TactusTheme.text-primary)
+            : TactusTheme.border-default);
 
     HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
+        padding-left: 7px;
+        padding-right: 7px;
         Text {
             text: root.label;
             font-size: 11px;
             font-weight: root.active ? 600 : 400;
-            color: root.active
-                ? (root.accent-style ? TactusTheme.accent : TactusTheme.bg-surface)
-                : TactusTheme.text-primary;
+            color: root.dark-bay
+                ? (root.active ? #f4f1ea : #cfc9be)
+                : (root.active
+                    ? (root.accent-style ? TactusTheme.accent : TactusTheme.bg-surface)
+                    : TactusTheme.text-primary);
             horizontal-alignment: center;
             vertical-alignment: center;
+            overflow: elide;
         }
     }
     ta := TouchArea { clicked => { root.clicked(); } }

@@ -17,6 +17,26 @@ impl Default for Sinc4xPeakEstimator {
     }
 }
 
+/// Precomputed normalized 17-tap Hann-windowed sinc coefficients for 4x inter-sample phases (0.25, 0.50, 0.75).
+/// Eliminates ~9.8M sin/cos calls/sec on the real-time audio thread.
+const SINC4X_COEFFS: [[f32; 17]; 3] = [
+    [
+        -0.000516, 0.002975, -0.008657, 0.019363, -0.037995, 0.070671, -0.135561, 0.340110,
+        0.903647, -0.194507, 0.090624, -0.046840, 0.023232, -0.010326, 0.003686, -0.000908,
+        0.000000,
+    ],
+    [
+        0.000000, -0.001715, 0.006753, -0.016969, 0.035870, -0.068613, 0.130491, -0.273822,
+        0.636620, 0.636620, -0.273822, 0.130491, -0.068613, 0.035870, -0.016969, 0.006753,
+        -0.001715,
+    ],
+    [
+        0.000000, -0.000908, 0.003686, -0.010326, 0.023232, -0.046840, 0.090624, -0.194507,
+        0.903647, 0.340110, -0.135561, 0.070671, -0.037995, 0.019363, -0.008657, 0.002975,
+        -0.000516,
+    ],
+];
+
 impl Sinc4xPeakEstimator {
     #[inline]
     fn reset(&mut self) {
@@ -31,26 +51,12 @@ impl Sinc4xPeakEstimator {
         self.hist[16] = sanitize(x);
 
         let mut peak = self.hist[8].abs().max(self.hist[16].abs());
-        for &phase in &[0.25_f32, 0.5_f32, 0.75_f32] {
+        for coeffs in &SINC4X_COEFFS {
             let mut acc = 0.0_f32;
-            let mut wsum = 0.0_f32;
             for idx in 0..17 {
-                let k = idx as f32 - 8.0;
-                let t = k - phase;
-                let sinc = if t.abs() < 1e-6 {
-                    1.0
-                } else {
-                    let pt = std::f32::consts::PI * t;
-                    pt.sin() / pt
-                };
-                let win = 0.5 * (1.0 + (std::f32::consts::PI * t / 9.0).cos());
-                let w = sinc * win;
-                acc += self.hist[idx] * w;
-                wsum += w;
+                acc += self.hist[idx] * coeffs[idx];
             }
-            if wsum.abs() > 1e-6 {
-                peak = peak.max((acc / wsum).abs());
-            }
+            peak = peak.max(acc.abs());
         }
         peak
     }
@@ -108,11 +114,12 @@ impl TruePeakMasterLimiter {
 
     pub fn set_mode(&mut self, mode: LimiterMode) {
         let la_s = match mode {
-            LimiterMode::Live => 0.00025,
+            // Live lookahead cleanly exceeds the 8-sample sinc detector group delay
+            LimiterMode::Live => 0.00045,
             LimiterMode::StudioExport => 0.002,
         };
         let cap = self.delay_l.len().saturating_sub(2);
-        self.lookahead_samples = ((la_s * self.sample_rate).round() as usize).clamp(4, cap);
+        self.lookahead_samples = ((la_s * self.sample_rate).round() as usize).clamp(16, cap);
         self.reset();
     }
 

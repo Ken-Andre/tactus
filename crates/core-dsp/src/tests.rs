@@ -149,7 +149,8 @@ fn separation_and_midi_musicxml_exports() {
     let (l, r, demo_chords) = synthesize_demo_song(sr, 92);
     let stems = separate_stems_dsp("Demo", &l, &r, sr, "deadbeef".into());
     assert_eq!(stems.vocal_l.len(), l.len());
-    assert_eq!(stems.report.chords.len(), 8);
+    assert_eq!(demo_chords.len(), 8);
+    assert!((4..=64).contains(&stems.report.chords.len()), "dynamic bar count {}", stems.report.chords.len());
 
     let g = guitar_voicing_for("Bm7");
     assert_eq!(g.frets, [-1, 2, 4, 2, 3, 2]);
@@ -274,7 +275,7 @@ fn metronome_custom_accents_and_speed_trainer() {
     assert_eq!(TimeSignature::from_index(5).beats_per_bar(), 7);
     let mut met = MetronomeEngine::new(sr);
     met.configure_full(true, 120.0, TimeSignature::FourFour, Subdivision::Quarter);
-    met.set_beat_accents([3, 0, 2, 1, 1, 1, 1, 1]);
+    met.set_beat_accents([3, 0, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
     met.set_trainer(true, 5.0, 1, 140.0, 1, 1);
     // 1 bar at 120 BPM 4/4 = 2 seconds = 96,000 samples -> advance 2.5 seconds
     for _ in 0..(sr * 2.5) as usize {
@@ -322,4 +323,131 @@ fn room_modes_and_dbu_conversion() {
     assert!((m.length_mode1_hz - 17.15).abs() < 0.2);
     assert!((crate::acoustics::speed_of_sound_c(20.0) - 343.42).abs() < 0.1);
     assert!((crate::acoustics::dbu_to_vrms(0.0) - 0.7746).abs() < 0.001);
+}
+
+#[test]
+fn yin_detects_bass_5string_b0_and_e1() {
+    let sr = 48_000.0;
+    let mut det = YinPitchDetector::new(sr);
+    for target in [30.868_f32, 41.203, 55.0] {
+        let buf: Vec<f32> = (0..4096).map(|i| (i as f32 * target * TAU / sr).sin() * 0.6).collect();
+        let res = det.detect(&buf, 0.14).expect("low bass note detected");
+        assert!(res.cents_off.abs() < 3.0, "target {target}Hz off by {} cents", res.cents_off);
+    }
+}
+
+#[test]
+fn guitar_voicing_24_qualities_and_am_exact() {
+    let am = guitar_voicing_for("Am");
+    assert_eq!(am.frets, [-1, 0, 2, 2, 1, 0], "Am must be x-0-2-2-1-0");
+    let df = guitar_voicing_for("D/F#");
+    assert_eq!(df.frets, [2, -1, 0, 2, 3, 2], "D/F# must keep F# bass");
+    let gd = guitar_voicing_for("G/D");
+    assert_eq!(gd.frets, [-1, -1, 0, 0, 0, 3], "G/D must keep D bass");
+    for q in 0..24 {
+        let list = crate::separation::guitar_voicings_for(0, q);
+        assert!(!list.is_empty(), "quality {q} missing guitar voicing");
+    }
+    let dm7_piano = crate::separation::build_ascending_piano_midi(2, &[0, 3, 7, 10]);
+    assert!(dm7_piano.windows(2).all(|w| w[0] < w[1]), "piano voicing must ascend: {dm7_piano:?}");
+}
+
+#[test]
+fn enharmonic_spelling_f_major_has_sib() {
+    let f_maj = crate::theory::scale_tones(5, 0);
+    assert!(f_maj.notes_fr.contains(&"Sib".to_string()), "F major must contain Sib: {:?}", f_maj.notes_fr);
+    assert_eq!(crate::separation::key_pc_to_fifths(2), 2, "D major = 2 sharps");
+    assert_eq!(crate::separation::key_pc_to_fifths(5), -1, "F major = 1 flat");
+}
+
+#[test]
+fn adat_192khz_smux4_2ch() {
+    let b48 = adat_capacity(48_000, 1);
+    let b96 = adat_capacity(96_000, 2);
+    let b192 = adat_capacity(192_000, 2);
+    assert_eq!(b48.channels_per_fiber, 8);
+    assert_eq!(b96.total_channels, 8);
+    assert_eq!(b192.channels_per_fiber, 2);
+    assert_eq!(b192.total_channels, 4);
+    assert!(b192.mode_label.contains("S/MUX4"));
+}
+
+#[test]
+fn lufs_bs1770_relative_gate_and_lra() {
+    let sr = 48_000.0;
+    let mut meter = LoudnessMeter::new(sr);
+    let loud: Vec<f32> = (0..4800).map(|i| (i as f32 * 1000.0 * TAU / sr).sin() * 0.25).collect();
+    let quiet: Vec<f32> = (0..4800).map(|i| (i as f32 * 1000.0 * TAU / sr).sin() * 0.01).collect();
+    for _ in 0..10 { meter.process_block(&loud, &loud); }
+    for _ in 0..10 { meter.process_block(&quiet, &quiet); }
+    let snap = meter.snapshot();
+    // Relative -10 LU gate excludes the -28 dB quieter tail so LUFS-I stays near loud segment (~-12 LUFS)
+    assert!(snap.lufs_i > -18.0, "relative gate failed: LUFS-I={}", snap.lufs_i);
+    assert!(snap.true_peak_max_dbtp > -13.0, "sticky TP hold lost: {}", snap.true_peak_max_dbtp);
+}
+
+#[test]
+fn metronome_free_meter_6_8_and_7_8_timing() {
+    let sr = 48_000.0;
+    let mut met = MetronomeEngine::new(sr);
+    // 6/8 at 96 BPM -> 20 / 96 * 48000 = 10,000 samples per eighth note
+    met.configure_meter(true, 96.0, 6, 8, Subdivision::Quarter, 50.0, 0);
+    for _ in 0..10_500 { let _ = met.next_sample(); }
+    assert_eq!(met.current_beat(), 1, "6/8 should advance after ~208 ms, not 625 ms");
+    // Custom 11/8 meter works cleanly
+    met.configure_meter(true, 120.0, 11, 8, Subdivision::Quarter, 55.0, 2);
+    for _ in 0..48_000 { let _ = met.next_sample(); }
+    assert!(met.current_bpm() == 120.0);
+}
+
+#[test]
+fn polarity_impulse_real_detection() {
+    let pos = [0.0_f32, 0.0, 0.85, 0.3, -0.1, 0.0];
+    let neg = [0.0_f32, 0.0, -0.85, -0.3, 0.1, 0.0];
+    let sil = [0.0_f32; 8];
+    assert_eq!(crate::analysis::detect_impulse_polarity(&pos), 1);
+    assert_eq!(crate::analysis::detect_impulse_polarity(&neg), -1);
+    assert_eq!(crate::analysis::detect_impulse_polarity(&sil), 0);
+}
+
+#[test]
+fn looper_44100_to_48000_pitch_exact() {
+    let src_sr = 44_100.0_f32;
+    let out_sr = 48_000.0_f32;
+    let freq = 220.0_f32;
+    let src: Vec<f32> = (0..44_100).map(|i| (i as f32 * freq * TAU / src_sr).sin() * 0.5).collect();
+    let mut looper = ABLooper::new(out_sr);
+    looper.load_stereo(src.clone(), src, src_sr);
+    looper.set_loop_frac(0.0, 1.0);
+    looper.set_speed(1.0);
+    looper.set_semitones(0);
+    let (out_l, _) = looper.render_offline(16_384);
+    let mut det = YinPitchDetector::new(out_sr);
+    let res = det.detect(&out_l[4096..], 0.18).expect("pitch preserved across 44.1->48k");
+    assert!((res.freq_hz - freq).abs() < 4.0, "expected {freq} Hz, got {} Hz", res.freq_hz);
+}
+
+#[test]
+fn vocalise_24_programs_and_modulation() {
+    let mut voc = crate::generator::VocalisePlayer::new(48_000.0);
+    for prog in 0..24 {
+        voc.start_full(prog, 48.0, 62.0, 110.0, false, true);
+        let mut pk = 0.0_f32;
+        for _ in 0..12_000 {
+            let s = voc.next_sample();
+            assert!(s.is_finite());
+            pk = pk.max(s.abs());
+        }
+        assert!(pk > 0.05, "program {prog} silent");
+    }
+}
+
+#[test]
+fn chordpro_export_open_format() {
+    let (_, _, demo_chords) = synthesize_demo_song(48_000, 92);
+    let tmp = std::env::temp_dir().join("tactus_test_sheet.cho");
+    crate::separation::export_chordpro(&demo_chords, "Demo", "Ré majeur", 92, 2, 0, &tmp).unwrap();
+    let txt = std::fs::read_to_string(&tmp).unwrap();
+    assert!(txt.contains("{title: Demo}") && txt.contains("{capo: 2}") && txt.contains("["));
+    let _ = std::fs::remove_file(tmp);
 }

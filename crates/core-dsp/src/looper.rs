@@ -9,13 +9,13 @@ pub const OLA_HALF: usize = OLA_WIN / 2;
 pub struct ABLooper {
     buffer_l: Vec<f32>,
     buffer_r: Vec<f32>,
-    sample_rate: f32,
+    source_sample_rate: f32,
+    output_sample_rate: f32,
     loop_a: usize,
     loop_b: usize,
     playing: bool,
-    speed: f32,       // 0.50 .. 1.50
+    speed: f32,       // 0.25 .. 1.50
     semitones: i32,   // -12 .. +12
-    // Dual-grain overlap-add phase & position
     read_pos: f64,
     grain_pos: [f64; 2],
     grain_phase: [usize; 2],
@@ -23,15 +23,17 @@ pub struct ABLooper {
 }
 
 impl ABLooper {
-    pub fn new(sample_rate: f32) -> Self {
+    pub fn new(output_sample_rate: f32) -> Self {
         let mut hann = vec![0.0_f32; OLA_WIN];
         for (i, h) in hann.iter_mut().enumerate() {
             *h = 0.5 * (1.0 - (2.0 * PI * i as f32 / (OLA_WIN - 1) as f32).cos());
         }
+        let sr = output_sample_rate.max(8_000.0);
         Self {
             buffer_l: Vec::new(),
             buffer_r: Vec::new(),
-            sample_rate: sample_rate.max(8_000.0),
+            source_sample_rate: sr,
+            output_sample_rate: sr,
             loop_a: 0,
             loop_b: 0,
             playing: false,
@@ -50,7 +52,7 @@ impl ABLooper {
         self.buffer_l.truncate(len);
         self.buffer_r = right;
         self.buffer_r.truncate(len);
-        self.sample_rate = sample_rate.max(8_000.0);
+        self.source_sample_rate = sample_rate.max(8_000.0);
         self.loop_a = (len as f32 * 0.25) as usize;
         self.loop_b = (len as f32 * 0.72) as usize;
         if self.loop_b <= self.loop_a + 1024 {
@@ -60,6 +62,10 @@ impl ABLooper {
         self.read_pos = self.loop_a as f64;
         self.grain_pos = [self.loop_a as f64, self.loop_a as f64];
         self.grain_phase = [0, OLA_HALF];
+    }
+
+    pub fn source_sample_rate(&self) -> f32 {
+        self.source_sample_rate
     }
 
     pub fn set_playing(&mut self, playing: bool) {
@@ -87,7 +93,7 @@ impl ABLooper {
     }
 
     pub fn set_speed(&mut self, speed: f32) {
-        self.speed = speed.clamp(0.5, 1.5);
+        self.speed = speed.clamp(0.25, 1.5);
     }
 
     pub fn set_semitones(&mut self, semitones: i32) {
@@ -104,13 +110,13 @@ impl ABLooper {
     }
 
     pub fn duration_s(&self) -> f32 {
-        self.buffer_l.len() as f32 / self.sample_rate
+        self.buffer_l.len() as f32 / self.source_sample_rate
     }
 
     pub fn loop_times_s(&self) -> (f32, f32) {
         (
-            self.loop_a as f32 / self.sample_rate,
-            self.loop_b as f32 / self.sample_rate,
+            self.loop_a as f32 / self.source_sample_rate,
+            self.loop_b as f32 / self.source_sample_rate,
         )
     }
 
@@ -163,20 +169,21 @@ impl ABLooper {
         if !self.playing || self.buffer_l.len() < 64 || self.loop_b <= self.loop_a + 16 {
             return (0.0, 0.0);
         }
-        let pitch_ratio = 2.0_f64.powf(self.semitones as f64 / 12.0);
+        let sr_ratio = (self.source_sample_rate / self.output_sample_rate) as f64;
+        let pitch_ratio = 2.0_f64.powf(self.semitones as f64 / 12.0) * sr_ratio;
         let lo = self.loop_a;
         let hi = self.loop_b;
         let span = (hi - lo) as f64;
 
-        // Direct path when both speed & pitch are neutral
-        if (self.speed - 1.0).abs() < 0.005 && self.semitones == 0 {
+        // Direct path when speed, pitch & sample-rate match
+        if (self.speed - 1.0).abs() < 0.005 && self.semitones == 0 && (sr_ratio - 1.0).abs() < 0.0005 {
             let l = Self::sample_linear(&self.buffer_l, self.read_pos, lo, hi);
             let r = Self::sample_linear(&self.buffer_r, self.read_pos, lo, hi);
             self.read_pos = lo as f64 + (self.read_pos - lo as f64 + 1.0).rem_euclid(span);
             return (l, r);
         }
 
-        // Dual overlapping Hann grains (preserves pitch while changing speed, or shifts pitch cleanly)
+        // Dual overlapping Hann grains with 64-sample SAD WSOLA alignment
         let mut out_l = 0.0_f32;
         let mut out_r = 0.0_f32;
         for g in 0..2 {
@@ -189,22 +196,24 @@ impl ABLooper {
             let next_ph = ph + 1;
             if next_ph >= OLA_WIN {
                 self.grain_phase[g] = 0;
-                // WSOLA phase-aligned re-anchor: search nearby offset matching the current read continuation
-                // so the overlapping Hann grains stay phase-coherent (click-free, exact pitch).
                 let other = 1 - g;
                 let target_pos = self.grain_pos[other] + self.grain_phase[other] as f64 * pitch_ratio;
-                let ref_s = Self::sample_linear(&self.buffer_l, target_pos, lo, hi);
-                let ref_n = Self::sample_linear(&self.buffer_l, target_pos + 2.0, lo, hi);
-                let ref_p = Self::sample_linear(&self.buffer_l, target_pos - 2.0, lo, hi);
+                let mut ref_win = [0.0_f32; 32];
+                for (k, rv) in ref_win.iter_mut().enumerate() {
+                    *rv = Self::sample_linear(&self.buffer_l, target_pos + (k * 2) as f64 * pitch_ratio, lo, hi);
+                }
                 let mut best_off = 0i32;
                 let mut best_err = f32::INFINITY;
-                let search = 320i32;
-                for off in (-search..=search).step_by(2) {
+                for off in (-256..=256).step_by(2) {
                     let cand = self.read_pos + off as f64;
-                    let c0 = Self::sample_linear(&self.buffer_l, cand, lo, hi);
-                    let c1 = Self::sample_linear(&self.buffer_l, cand + 2.0, lo, hi);
-                    let c2 = Self::sample_linear(&self.buffer_l, cand - 2.0, lo, hi);
-                    let err = (c0 - ref_s).abs() + (c1 - ref_n).abs() + (c2 - ref_p).abs();
+                    let mut err = 0.0_f32;
+                    for (k, &rv) in ref_win.iter().enumerate() {
+                        let cv = Self::sample_linear(&self.buffer_l, cand + (k * 2) as f64 * pitch_ratio, lo, hi);
+                        err += (cv - rv).abs();
+                        if err >= best_err {
+                            break;
+                        }
+                    }
                     if err < best_err {
                         best_err = err;
                         best_off = off;
@@ -217,7 +226,7 @@ impl ABLooper {
         }
 
         self.read_pos =
-            lo as f64 + (self.read_pos - lo as f64 + self.speed as f64).rem_euclid(span);
+            lo as f64 + (self.read_pos - lo as f64 + self.speed as f64 * sr_ratio).rem_euclid(span);
         (out_l, out_r)
     }
 

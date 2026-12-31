@@ -31,14 +31,28 @@ pub struct YinPitchDetector {
 impl YinPitchDetector {
     pub fn new(sample_rate: f32) -> Self {
         let sr = sample_rate.max(8_000.0);
-        let min_tau = (sr / 1_100.0).floor() as usize; // ~C6
-        let max_tau = (sr / 65.0).ceil() as usize;     // ~C2
+        let min_tau = (sr / 1_450.0).floor() as usize; // ~F#6
+        let max_tau = (sr / 27.5).ceil() as usize;     // A0 (supports Bass 4c/5c/6c & Contrabass)
         Self {
             sample_rate: sr,
             min_tau: min_tau.max(2),
-            max_tau: max_tau.max(16),
+            max_tau: max_tau.max(32),
             diff: vec![0.0; max_tau + 4],
             cmndf: vec![1.0; max_tau + 4],
+        }
+    }
+
+    pub fn set_sample_rate(&mut self, sample_rate: f32) {
+        let sr = sample_rate.max(8_000.0);
+        if (sr - self.sample_rate).abs() < 1.0 {
+            return;
+        }
+        self.sample_rate = sr;
+        self.min_tau = ((sr / 1_450.0).floor() as usize).max(2);
+        self.max_tau = ((sr / 27.5).ceil() as usize).max(32);
+        if self.diff.len() < self.max_tau + 4 {
+            self.diff.resize(self.max_tau + 4, 0.0);
+            self.cmndf.resize(self.max_tau + 4, 1.0);
         }
     }
 
@@ -202,45 +216,63 @@ pub fn analyze_voice_history(history_midi: &[(f32, f32)], update_hz: f32) -> Voi
         }
     }
 
-    // Vibrato rate & depth on the detrended residual over the latest window (up to 60 samples)
+    // Vibrato rate & depth ONLY on the last contiguous sustained segment (|m - median| <= 1.2 st)
+    // so melodic jumps or silences never trigger bogus ±150 cent vibrato readings.
     let tail_start = valid.len().saturating_sub(60);
     let tail = &valid[tail_start..];
-    let mean_m = tail.iter().map(|&(m, _)| m).sum::<f32>() / tail.len() as f32;
-    let mut dev_sq = 0.0_f32;
-    let mut crossings = 0usize;
-    let mut prev_sign = tail[0].0 - mean_m;
-    for &(m, _) in &tail[1..] {
-        let d = m - mean_m;
-        dev_sq += d * d;
-        if (prev_sign <= 0.0 && d > 0.0) || (prev_sign >= 0.0 && d < 0.0) {
-            crossings += 1;
+    let mut seg: Vec<f32> = Vec::with_capacity(tail.len());
+    if let Some(&(anchor, _)) = tail.last() {
+        for &(m, _) in tail.iter().rev() {
+            if (m - anchor).abs() <= 1.2 {
+                seg.push(m);
+            } else {
+                break;
+            }
         }
-        prev_sign = d;
+        seg.reverse();
     }
-    let dur_s = (tail.len() as f32 / update_hz.max(1.0)).max(0.1);
-    let vibrato_rate_hz = (crossings as f32 * 0.5) / dur_s;
-    let rms_semi = (dev_sq / (tail.len() - 1).max(1) as f32).sqrt();
-    let vibrato_depth_cents = (rms_semi * 1.4142 * 100.0).clamp(0.0, 250.0);
+    let (vibrato_rate_hz, vibrato_depth_cents) = if seg.len() >= 12 {
+        let mean_m = seg.iter().sum::<f32>() / seg.len() as f32;
+        let mut dev_sq = 0.0_f32;
+        let mut crossings = 0usize;
+        let mut prev_sign = seg[0] - mean_m;
+        for &m in &seg[1..] {
+            let d = m - mean_m;
+            dev_sq += d * d;
+            if (prev_sign <= 0.0 && d > 0.0) || (prev_sign >= 0.0 && d < 0.0) {
+                crossings += 1;
+            }
+            prev_sign = d;
+        }
+        let dur_s = (seg.len() as f32 / update_hz.max(1.0)).max(0.2);
+        let rate = (crossings as f32 * 0.5) / dur_s;
+        let rms_semi = (dev_sq / (seg.len() - 1).max(1) as f32).sqrt();
+        let depth = (rms_semi * 1.4142 * 100.0).clamp(0.0, 180.0);
+        if depth >= 6.0 && (2.0..=11.0).contains(&rate) {
+            (rate, depth)
+        } else {
+            (0.0, depth.min(180.0))
+        }
+    } else {
+        (0.0, 0.0)
+    };
     let stability_pct = (in_tune as f32 / valid.len() as f32 * 100.0).clamp(0.0, 100.0);
 
     VoiceMetrics {
-        vibrato_rate_hz: if vibrato_depth_cents >= 6.0 {
-            vibrato_rate_hz.clamp(0.0, 14.0)
-        } else {
-            0.0
-        },
+        vibrato_rate_hz,
         vibrato_depth_cents,
         stability_pct,
         detected_key_fr: format!("{} majeur", NOTE_NAMES_FR[best_key]),
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct VoiceTimbreMetrics {
     pub spectral_centroid_hz: f32,
     pub presence_db: f32,
     pub hnr_db: f32,
     pub rms_dbfs: f32,
+    pub vocal_bins: [f32; 96], // Log-spaced 80 Hz .. 6000 Hz normalized dB (-80..0)
 }
 
 pub fn midi_to_note_fr(midi: u8) -> String {
@@ -249,44 +281,86 @@ pub fn midi_to_note_fr(midi: u8) -> String {
     format!("{}{}", NOTE_NAMES_FR[pc], octave)
 }
 
-/// Classify vocal fach and comfort zone `(low + 3 .. high - 3)` from measured MIDI bounds.
+/// Classify into 8 vocal fachs and comfort zone `(low + pad .. high - pad)` from MIDI bounds.
 pub fn classify_tessiture_from_midi(low_midi: u8, high_midi: u8) -> (&'static str, u8, u8) {
     let lo = low_midi.min(high_midi);
     let hi = low_midi.max(high_midi);
     let mid = (lo as f32 + hi as f32) * 0.5;
-    let label = if mid < 51.0 {
+    let label = if mid < 49.0 {
         "Basse"
-    } else if mid < 56.0 {
+    } else if mid < 54.0 {
         "Baryton"
-    } else if mid < 60.0 {
+    } else if mid < 58.0 {
         "Ténor"
-    } else if mid < 65.0 {
-        "Alto"
-    } else if mid < 69.0 {
+    } else if mid < 61.0 {
+        "Contre-ténor"
+    } else if mid < 64.0 {
+        "Contralto"
+    } else if mid < 68.0 {
         "Mezzo-soprano"
-    } else {
+    } else if mid < 72.0 {
         "Soprano"
+    } else {
+        "Voix d'enfant"
     };
     let span = hi.saturating_sub(lo);
-    let pad = if span >= 10 { 3 } else { span / 4 };
+    let pad = if span >= 12 { 3 } else { span / 4 };
     (label, lo.saturating_add(pad), hi.saturating_sub(pad))
 }
 
-/// Compute spectral centroid, 2–4 kHz presence ratio, autocorrelation HNR, and RMS dBFS.
-/// Intended for UI-rate analysis (~30 Hz) when the Timbre tab is active.
+pub fn passaggi_for_fach(fach: &str) -> &'static str {
+    match fach {
+        "Basse" => "Passaggi : La3 / Ré4",
+        "Baryton" => "Passaggi : Si3 / Mi4",
+        "Ténor" => "Passaggi : Ré4 / Sol4",
+        "Contre-ténor" => "Passaggi : Sol4 / Do5",
+        "Contralto" => "Passaggi : Sol4 / Ré5",
+        "Mezzo-soprano" => "Passaggi : La4 / Mi5",
+        "Soprano" => "Passaggi : Do5 / Fa#5",
+        _ => "Passaggi : Sib4 / Mib5",
+    }
+}
+
+/// Real signed impulse polarity detector from captured audio (`+1` pos, `-1` neg, `0` ambiguous/silent).
+pub fn detect_impulse_polarity(samples: &[f32]) -> i8 {
+    let mut max_pos = 0.0_f32;
+    let mut max_neg = 0.0_f32;
+    for &x in samples {
+        if !x.is_finite() {
+            continue;
+        }
+        if x > max_pos {
+            max_pos = x;
+        } else if -x > max_neg {
+            max_neg = -x;
+        }
+    }
+    if max_pos.max(max_neg) < 0.01 {
+        0
+    } else if max_pos > max_neg * 1.25 {
+        1
+    } else if max_neg > max_pos * 1.25 {
+        -1
+    } else {
+        0
+    }
+}
+
+/// Compute 2048-pt spectral centroid, 2–4 kHz presence ratio, HNR (down to ~47 Hz), RMS dBFS,
+/// and a 96-bin log-spaced vocal spectrum (`80 Hz..6000 Hz`).
 pub fn analyze_voice_timbre(samples: &[f32], sample_rate: f32) -> VoiceTimbreMetrics {
     let sr = sample_rate.max(8_000.0);
-    let n = samples.len().min(1024);
+    let n = samples.len().min(2048);
     if n < 256 {
         return VoiceTimbreMetrics {
             spectral_centroid_hz: 0.0,
             presence_db: 0.0,
             hnr_db: 0.0,
             rms_dbfs: -120.0,
+            vocal_bins: [-80.0; 96],
         };
     }
 
-    // RMS level
     let sum_sq: f32 = samples[..n].iter().map(|&x| x * x).sum();
     let rms = (sum_sq / n as f32).sqrt();
     let rms_dbfs = if rms > 1e-6 {
@@ -300,24 +374,25 @@ pub fn analyze_voice_timbre(samples: &[f32], sample_rate: f32) -> VoiceTimbreMet
             presence_db: 0.0,
             hnr_db: 0.0,
             rms_dbfs,
+            vocal_bins: [-80.0; 96],
         };
     }
 
-    // Normalized autocorrelation HNR in [sr/1000 .. sr/65]
+    // Normalized autocorrelation HNR in [sr/1000 .. sr/47] (covers low bass down to 47 Hz)
     let min_lag = (sr / 1000.0).floor().max(2.0) as usize;
-    let max_lag = ((sr / 65.0).ceil() as usize).min(n / 2);
+    let max_lag = ((sr / 47.0).ceil() as usize).min(n / 2);
     let win = n.saturating_sub(max_lag).max(128);
     let mut r_max = 0.0_f32;
     if max_lag > min_lag {
         let mut e0 = 0.0_f32;
-        for i in 0..win {
+        for i in (0..win).step_by(2) {
             e0 += samples[i] * samples[i];
         }
         if e0 > 1e-9 {
             for lag in min_lag..=max_lag {
                 let mut acc = 0.0_f32;
                 let mut el = 0.0_f32;
-                for i in 0..win {
+                for i in (0..win).step_by(2) {
                     let a = samples[i];
                     let b = samples[i + lag];
                     acc += a * b;
@@ -336,18 +411,20 @@ pub fn analyze_voice_timbre(samples: &[f32], sample_rate: f32) -> VoiceTimbreMet
     let r_c = r_max.clamp(0.0, 0.9999);
     let hnr_db = (10.0 * (r_c / (1.0 - r_c).max(1e-4)).log10()).clamp(-6.0, 35.0);
 
-    // 1024-pt Hann radix-2 Cooley-Tukey FFT
-    const FFT_N: usize = 1024;
+    // 2048-pt Hann radix-2 Cooley-Tukey FFT
+    const FFT_N: usize = 2048;
     let mut re = [0.0_f32; FFT_N];
     let mut im = [0.0_f32; FFT_N];
     let copy_len = samples.len().min(FFT_N);
     let denom_w = (copy_len.saturating_sub(1)).max(1) as f32;
+    let mut wsum = 0.0_f32;
     for i in 0..copy_len {
         let w = 0.5 * (1.0 - (std::f32::consts::TAU * i as f32 / denom_w).cos());
         re[i] = samples[i] * w;
+        wsum += w;
     }
+    let inv_w = 2.0 / wsum.max(1.0);
 
-    // Bit-reversal permutation
     let mut j = 0usize;
     for i in 1..FFT_N {
         let mut bit = FFT_N >> 1;
@@ -390,29 +467,50 @@ pub fn analyze_voice_timbre(samples: &[f32], sample_rate: f32) -> VoiceTimbreMet
     }
 
     let bin_hz = sr / FFT_N as f32;
+    let half = FFT_N / 2;
     let mut num = 0.0_f64;
     let mut den = 0.0_f64;
     let mut e_fund = 1e-12_f64;
     let mut e_pres = 1e-12_f64;
-    for k in 1..(FFT_N / 2) {
+    let mut mag_db = [-80.0_f32; 1024];
+    for k in 1..half {
         let f = k as f32 * bin_hz;
-        let mag = (re[k] * re[k] + im[k] * im[k]).sqrt() as f64;
-        num += f as f64 * mag;
-        den += mag;
+        let mag = (re[k] * re[k] + im[k] * im[k]).sqrt() * inv_w;
+        mag_db[k] = if mag > 1e-4 { (20.0 * mag.log10()).clamp(-80.0, 0.0) } else { -80.0 };
+        let mag_d = mag as f64;
+        num += f as f64 * mag_d;
+        den += mag_d;
         if (100.0..=800.0).contains(&f) {
-            e_fund += mag * mag;
+            e_fund += mag_d * mag_d;
         } else if (2000.0..=4000.0).contains(&f) {
-            e_pres += mag * mag;
+            e_pres += mag_d * mag_d;
         }
     }
     let spectral_centroid_hz = if den > 1e-9 { (num / den) as f32 } else { 0.0 };
     let presence_db = (10.0 * (e_pres / e_fund).log10()).clamp(-60.0, 24.0) as f32;
+
+    let mut vocal_bins = [-80.0_f32; 96];
+    let ratio = (6000.0_f32 / 80.0).ln();
+    for (bi, slot) in vocal_bins.iter_mut().enumerate() {
+        let t = bi as f32 / 95.0;
+        let fc = 80.0 * (t * ratio).exp();
+        let k0 = ((fc * 0.94 / bin_hz).floor() as usize).clamp(1, half - 1);
+        let k1 = ((fc * 1.06 / bin_hz).ceil() as usize).clamp(k0, half - 1);
+        let mut best = -80.0_f32;
+        for &m in &mag_db[k0..=k1] {
+            if m > best {
+                best = m;
+            }
+        }
+        *slot = best;
+    }
 
     VoiceTimbreMetrics {
         spectral_centroid_hz,
         presence_db,
         hnr_db,
         rms_dbfs,
+        vocal_bins,
     }
 }
 

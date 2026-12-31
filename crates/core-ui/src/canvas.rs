@@ -74,29 +74,16 @@ impl Surface {
 
     #[inline]
     pub fn set_px(&mut self, x: i32, y: i32, c: Rgb) {
-        if x < 0 || y < 0 || x >= self.w as i32 || y >= self.h as i32 {
-            return;
-        }
-        let idx = y as usize * self.w + x as usize;
-        let sl = self.buf.make_mut_slice();
-        sl[idx] = Rgb8Pixel::new(c.r, c.g, c.b);
+        let w = self.w;
+        let h = self.h;
+        set_px_raw(self.buf.make_mut_slice(), w, h, x, y, c);
     }
 
     #[inline]
     pub fn blend_px(&mut self, x: i32, y: i32, c: Rgb, alpha: f32) {
-        if x < 0 || y < 0 || x >= self.w as i32 || y >= self.h as i32 {
-            return;
-        }
-        let a = alpha.clamp(0.0, 1.0);
-        let ia = 1.0 - a;
-        let idx = y as usize * self.w + x as usize;
-        let sl = self.buf.make_mut_slice();
-        let d = sl[idx];
-        sl[idx] = Rgb8Pixel::new(
-            (d.r as f32 * ia + c.r as f32 * a) as u8,
-            (d.g as f32 * ia + c.g as f32 * a) as u8,
-            (d.b as f32 * ia + c.b as f32 * a) as u8,
-        );
+        let w = self.w;
+        let h = self.h;
+        blend_px_raw(self.buf.make_mut_slice(), w, h, x, y, c, alpha);
     }
 
     pub fn fill_rect(&mut self, x0: i32, y0: i32, w: i32, h: i32, c: Rgb) {
@@ -117,9 +104,12 @@ impl Surface {
         let ys = y0.max(0);
         let xe = (x0 + w).clamp(0, self.w as i32);
         let ye = (y0 + h).clamp(0, self.h as i32);
+        let sw = self.w;
+        let sh = self.h;
+        let sl = self.buf.make_mut_slice();
         for y in ys..ye {
             for x in xs..xe {
-                self.blend_px(x, y, c, alpha);
+                blend_px_raw(sl, sw, sh, x, y, c, alpha);
             }
         }
     }
@@ -133,6 +123,10 @@ impl Surface {
 
     pub fn fill_round_rect(&mut self, x0: i32, y0: i32, w: i32, h: i32, r: i32, c: Rgb) {
         let rr = r.min(w / 2).min(h / 2).max(0);
+        let rr2 = (rr * rr) as f32;
+        let sw = self.w;
+        let sh = self.h;
+        let sl = self.buf.make_mut_slice();
         for y in y0..(y0 + h) {
             for x in x0..(x0 + w) {
                 let lx = (x - x0).min(x0 + w - 1 - x);
@@ -140,11 +134,11 @@ impl Surface {
                 if lx < rr && ly < rr {
                     let dx = (rr - lx) as f32;
                     let dy = (rr - ly) as f32;
-                    if dx * dx + dy * dy <= (rr * rr) as f32 {
-                        self.set_px(x, y, c);
+                    if dx * dx + dy * dy <= rr2 {
+                        set_px_raw(sl, sw, sh, x, y, c);
                     }
                 } else {
-                    self.set_px(x, y, c);
+                    set_px_raw(sl, sw, sh, x, y, c);
                 }
             }
         }
@@ -162,11 +156,15 @@ impl Surface {
 
     pub fn vline_dashed(&mut self, x: i32, y0: i32, y1: i32, dash: i32, gap: i32, c: Rgb) {
         let period = (dash + gap).max(2);
-        let mut y = y0.min(y1);
+        let start = y0.min(y1);
         let end = y0.max(y1);
+        let sw = self.w;
+        let sh = self.h;
+        let sl = self.buf.make_mut_slice();
+        let mut y = start;
         while y <= end {
-            if (y - y0.min(y1)) % period < dash {
-                self.set_px(x, y, c);
+            if (y - start) % period < dash {
+                set_px_raw(sl, sw, sh, x, y, c);
             }
             y += 1;
         }
@@ -174,11 +172,15 @@ impl Surface {
 
     pub fn hline_dashed(&mut self, x0: i32, x1: i32, y: i32, dash: i32, gap: i32, c: Rgb) {
         let period = (dash + gap).max(2);
-        let mut x = x0.min(x1);
+        let start = x0.min(x1);
         let end = x0.max(x1);
+        let sw = self.w;
+        let sh = self.h;
+        let sl = self.buf.make_mut_slice();
+        let mut x = start;
         while x <= end {
-            if (x - x0.min(x1)) % period < dash {
-                self.set_px(x, y, c);
+            if (x - start) % period < dash {
+                set_px_raw(sl, sw, sh, x, y, c);
             }
             x += 1;
         }
@@ -194,6 +196,9 @@ impl Surface {
             self.fill_circle(x0, y0, half, c);
             return;
         }
+        let sw = self.w;
+        let sh = self.h;
+        let sl = self.buf.make_mut_slice();
         for i in 0..=steps {
             let t = i as f32 / steps as f32;
             let px = x0 + dx * t;
@@ -206,9 +211,9 @@ impl Surface {
                     let fy = (iy + oy) as f32 - py;
                     let dist = (fx * fx + fy * fy).sqrt();
                     if dist <= half {
-                        self.set_px(ix + ox, iy + oy, c);
+                        set_px_raw(sl, sw, sh, ix + ox, iy + oy, c);
                     } else if dist <= half + 0.9 {
-                        self.blend_px(ix + ox, iy + oy, c, (half + 0.9 - dist) / 0.9);
+                        blend_px_raw(sl, sw, sh, ix + ox, iy + oy, c, (half + 0.9 - dist) / 0.9);
                     }
                 }
             }
@@ -219,13 +224,16 @@ impl Surface {
         let r = (radius + 1.0).ceil() as i32;
         let ix = cx.round() as i32;
         let iy = cy.round() as i32;
+        let sw = self.w;
+        let sh = self.h;
+        let sl = self.buf.make_mut_slice();
         for y in (iy - r)..=(iy + r) {
             for x in (ix - r)..=(ix + r) {
                 let d = ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt();
                 if d <= radius {
-                    self.set_px(x, y, c);
+                    set_px_raw(sl, sw, sh, x, y, c);
                 } else if d <= radius + 0.9 {
-                    self.blend_px(x, y, c, (radius + 0.9 - d) / 0.9);
+                    blend_px_raw(sl, sw, sh, x, y, c, (radius + 0.9 - d) / 0.9);
                 }
             }
         }
@@ -259,6 +267,30 @@ impl Surface {
     }
 }
 
+#[inline]
+fn set_px_raw(sl: &mut [Rgb8Pixel], w: usize, h: usize, x: i32, y: i32, c: Rgb) {
+    if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 {
+        return;
+    }
+    sl[y as usize * w + x as usize] = Rgb8Pixel::new(c.r, c.g, c.b);
+}
+
+#[inline]
+fn blend_px_raw(sl: &mut [Rgb8Pixel], w: usize, h: usize, x: i32, y: i32, c: Rgb, alpha: f32) {
+    if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 {
+        return;
+    }
+    let a = alpha.clamp(0.0, 1.0);
+    let ia = 1.0 - a;
+    let idx = y as usize * w + x as usize;
+    let d = sl[idx];
+    sl[idx] = Rgb8Pixel::new(
+        (d.r as f32 * ia + c.r as f32 * a) as u8,
+        (d.g as f32 * ia + c.g as f32 * a) as u8,
+        (d.b as f32 * ia + c.b as f32 * a) as u8,
+    );
+}
+
 fn glyph_5x7(ch: char) -> [u8; 7] {
     match ch {
         '0' => [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
@@ -273,42 +305,59 @@ fn glyph_5x7(ch: char) -> [u8; 7] {
         '9' => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100],
         '-' | '−' => [0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000],
         '+' => [0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000],
+        '=' => [0b00000, 0b00000, 0b11111, 0b00000, 0b11111, 0b00000, 0b00000],
+        '<' => [0b00010, 0b00100, 0b01000, 0b10000, 0b01000, 0b00100, 0b00010],
+        '>' => [0b01000, 0b00100, 0b00010, 0b00001, 0b00010, 0b00100, 0b01000],
+        '°' => [0b00110, 0b01001, 0b00110, 0b00000, 0b00000, 0b00000, 0b00000],
+        '%' => [0b11001, 0b11010, 0b00010, 0b00100, 0b01000, 0b01011, 0b10011],
+        '!' => [0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00000, 0b00100],
+        '?' => [0b01110, 0b10001, 0b00010, 0b00100, 0b00100, 0b00000, 0b00100],
         '.' | ',' => [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100],
         ':' => [0b00000, 0b01100, 0b01100, 0b00000, 0b01100, 0b01100, 0b00000],
         '/' => [0b00001, 0b00010, 0b00010, 0b00100, 0b01000, 0b01000, 0b10000],
-        '#' => [0b01010, 0b11111, 0b01010, 0b01010, 0b11111, 0b01010, 0b00000],
+        '#' | '♯' => [0b01010, 0b11111, 0b01010, 0b01010, 0b11111, 0b01010, 0b00000],
         '·' => [0b00000, 0b00000, 0b00000, 0b00100, 0b00000, 0b00000, 0b00000],
-        'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+        'A' | 'À' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
         'B' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110],
-        'C' => [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110],
+        'C' | 'Ç' => [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110],
         'D' => [0b11100, 0b10010, 0b10001, 0b10001, 0b10001, 0b10010, 0b11100],
-        'E' | 'É' | 'È' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
+        'E' | 'É' | 'È' | 'Ê' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
         'F' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000],
         'G' => [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110],
         'H' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
-        'I' => [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+        'I' | 'Î' => [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+        'J' => [0b00111, 0b00010, 0b00010, 0b00010, 0b10010, 0b10010, 0b01100],
+        'K' => [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001],
         'L' => [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
         'M' => [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001],
         'N' => [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001],
-        'O' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+        'O' | 'Ô' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
         'P' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000],
+        'Q' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101],
         'R' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
         'S' => [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
         'T' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
-        'a' => [0b00000, 0b00000, 0b01110, 0b00001, 0b01111, 0b10001, 0b01111],
+        'U' | 'Ù' | 'Û' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+        'V' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
+        'W' => [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001],
+        'X' => [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001],
+        'Y' => [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100],
+        'Z' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
+        'a' | 'à' | 'â' => [0b00000, 0b00000, 0b01110, 0b00001, 0b01111, 0b10001, 0b01111],
         'b' | '♭' => [0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b11110],
-        'c' => [0b00000, 0b00000, 0b01110, 0b10000, 0b10000, 0b10001, 0b01110],
+        'c' | 'ç' => [0b00000, 0b00000, 0b01110, 0b10000, 0b10000, 0b10001, 0b01110],
         'd' => [0b00001, 0b00001, 0b01111, 0b10001, 0b10001, 0b10001, 0b01111],
-        'e' | 'é' | 'è' => [0b00000, 0b00000, 0b01110, 0b10001, 0b11111, 0b10000, 0b01110],
+        'e' | 'é' | 'è' | 'ê' => [0b00000, 0b00000, 0b01110, 0b10001, 0b11111, 0b10000, 0b01110],
         'f' => [0b00110, 0b01001, 0b01000, 0b11100, 0b01000, 0b01000, 0b01000],
         'g' => [0b00000, 0b01111, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100],
         'h' => [0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b10001],
-        'i' => [0b00100, 0b00000, 0b01100, 0b00100, 0b00100, 0b00100, 0b01110],
+        'i' | 'î' => [0b00100, 0b00000, 0b01100, 0b00100, 0b00100, 0b00100, 0b01110],
+        'j' => [0b00010, 0b00000, 0b00110, 0b00010, 0b00010, 0b10010, 0b01100],
         'k' => [0b10000, 0b10000, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010],
         'l' => [0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
         'm' => [0b00000, 0b00000, 0b11010, 0b10101, 0b10101, 0b10001, 0b10001],
         'n' => [0b00000, 0b00000, 0b11110, 0b10001, 0b10001, 0b10001, 0b10001],
-        'o' => [0b00000, 0b00000, 0b01110, 0b10001, 0b10001, 0b10001, 0b01110],
+        'o' | 'ô' => [0b00000, 0b00000, 0b01110, 0b10001, 0b10001, 0b10001, 0b01110],
         'p' => [0b00000, 0b00000, 0b11110, 0b10001, 0b11110, 0b10000, 0b10000],
         'q' => [0b00000, 0b00000, 0b01111, 0b10001, 0b01111, 0b00001, 0b00001],
         'r' => [0b00000, 0b00000, 0b10110, 0b11001, 0b10000, 0b10000, 0b10000],
@@ -316,9 +365,11 @@ fn glyph_5x7(ch: char) -> [u8; 7] {
         ')' => [0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000],
         's' => [0b00000, 0b00000, 0b01111, 0b10000, 0b01110, 0b00001, 0b11110],
         't' => [0b01000, 0b01000, 0b11100, 0b01000, 0b01000, 0b01001, 0b00110],
-        'u' => [0b00000, 0b00000, 0b10001, 0b10001, 0b10001, 0b10011, 0b01101],
+        'u' | 'ù' | 'û' => [0b00000, 0b00000, 0b10001, 0b10001, 0b10001, 0b10011, 0b01101],
         'v' => [0b00000, 0b00000, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
+        'w' => [0b00000, 0b00000, 0b10001, 0b10001, 0b10101, 0b11011, 0b10001],
         'x' | '×' => [0b00000, 0b00000, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001],
+        'y' => [0b00000, 0b00000, 0b10001, 0b10001, 0b01111, 0b00001, 0b01110],
         'z' => [0b00000, 0b00000, 0b11111, 0b00010, 0b00100, 0b01000, 0b11111],
         _ => [0; 7],
     }
@@ -334,11 +385,12 @@ pub fn render_voice_pianoroll(
     let h = surf.h as i32;
     surf.clear(OPTICAL_BG);
 
+    let kb_x = 5;
     let kb_w = 54;
     let pad_r = 16;
     let pad_t = 14;
     let pad_b = 18;
-    let plot_x = kb_w;
+    let plot_x = kb_x + kb_w;
     let plot_w = (w - plot_x - pad_r).max(16);
     let plot_h = (h - pad_t - pad_b).max(16);
 
@@ -350,51 +402,50 @@ pub fn render_voice_pianoroll(
     };
 
     // Subtle semitone stripes & octave lines
+    let semi_h = (plot_h as f32 / span).ceil() as i32;
     for m in 48..=72 {
         let y = midi_to_y(m as f32).round() as i32;
         let pc = m % 12;
         let is_c = pc == 0;
         let is_black = matches!(pc, 1 | 3 | 6 | 8 | 10);
         if is_black {
-            let row_h = (plot_h as f32 / span).ceil() as i32;
-            surf.fill_rect(plot_x, y - row_h / 2, plot_w, row_h, Rgb::hex(0x181715));
+            surf.fill_rect(plot_x, y - semi_h / 2, plot_w, semi_h, Rgb::hex(0x181715));
         }
         surf.hline(plot_x, w - pad_r, y, if is_c { Rgb::hex(0x2E2B27) } else { OPTICAL_GRID });
     }
 
-    // Left vertical piano strip (exact 2+3 black keys)
-    let white_pcs = [0, 2, 4, 5, 7, 9, 11];
-    let total_whites = 15; // C3..C5
-    let wh = plot_h as f32 / total_whites as f32;
-    let mut wi = 0;
-    for oct in 3..=5 {
-        for &pc in &white_pcs {
-            let m = oct * 12 + pc;
-            if m > 72 {
-                break;
-            }
-            let yb = h - pad_b - ((wi + 1) as f32 * wh).round() as i32;
-            let hh = wh.ceil() as i32;
-            surf.fill_rect(2, yb, kb_w - 4, hh - 1, PAPER_WHITE);
-            surf.stroke_rect(2, yb, kb_w - 4, hh, Rgb::hex(0xCFCAC0));
-            if pc == 0 {
-                let lbl = match oct {
-                    3 => "Do3",
-                    4 => "Do4",
-                    _ => "Do5",
-                };
-                let ly = if oct == 3 { yb + hh / 2 - 7 } else { yb + hh / 2 - 3 };
-                surf.draw_text(6, ly, lbl, INK_DARK, 1);
-            }
-            wi += 1;
+    // Left vertical piano strip aligned strictly to `midi_to_y` (exact 2+3 black keys)
+    const WHITE_MIDI: [i32; 15] = [48, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71, 72];
+    for (i, &m) in WHITE_MIDI.iter().enumerate() {
+        let y_top = if i + 1 < WHITE_MIDI.len() {
+            ((midi_to_y(m as f32) + midi_to_y(WHITE_MIDI[i + 1] as f32)) * 0.5).round() as i32
+        } else {
+            (midi_to_y(m as f32) - semi_h as f32 * 0.5).round() as i32
+        };
+        let y_bot = if i > 0 {
+            ((midi_to_y(m as f32) + midi_to_y(WHITE_MIDI[i - 1] as f32)) * 0.5).round() as i32
+        } else {
+            (midi_to_y(m as f32) + semi_h as f32 * 0.5).round() as i32
+        };
+        let hh = (y_bot - y_top).max(4);
+        surf.fill_rect(kb_x, y_top, kb_w - 3, hh - 1, PAPER_WHITE);
+        surf.stroke_rect(kb_x, y_top, kb_w - 3, hh, Rgb::hex(0xCFCAC0));
+        if m % 12 == 0 {
+            let lbl = match m {
+                48 => "Do3",
+                60 => "Do4",
+                _ => "Do5",
+            };
+            surf.draw_text(kb_x + 22, y_top + hh / 2 - 3, lbl, INK_DARK, 1);
         }
     }
-    // Black keys on left edge
+    // Black keys centered on exact semitone Y
     for m in 48..=72 {
         let pc = m % 12;
         if matches!(pc, 1 | 3 | 6 | 8 | 10) {
             let y = midi_to_y(m as f32).round() as i32;
-            surf.fill_rect(2, y - 4, (kb_w - 4) * 58 / 100, 8, Rgb::hex(0x1E1D1B));
+            let bh = (semi_h - 1).max(6);
+            surf.fill_rect(kb_x, y - bh / 2, (kb_w - 3) * 56 / 100, bh, Rgb::hex(0x1E1D1B));
         }
     }
 
@@ -510,12 +561,12 @@ pub fn render_stems_bay(
         }
     }
 
-    // Playhead
+    // Playhead starts cleanly below the bar-header row so it never slices chord labels
     let px = (playhead_frac.clamp(0.0, 1.0) * (w - 1) as f32).round() as i32;
-    surf.fill_rect(px - 1, 0, 2, h, VERMILION);
-    for dy in 0..6 {
-        let half = 5 - dy;
-        surf.hline(px - half, px + half, dy, VERMILION);
+    surf.fill_rect(px - 1, head_h, 2, (h - head_h).max(1), VERMILION);
+    for dy in 0..5 {
+        let half = 4 - dy;
+        surf.hline(px - half, px + half, head_h + dy, VERMILION);
     }
 }
 
@@ -659,6 +710,18 @@ pub fn render_rta(
     peak_db: &[f32; RTA_BINS],
     cursor_freq_hz: f32,
 ) {
+    render_rta_with_snaps(surf, live_db, peak_db, None, None, cursor_freq_hz);
+}
+
+/// 5b. Logarithmic RTA / FFT analyzer with optional reference snapshots A (amber) and B (slate).
+pub fn render_rta_with_snaps(
+    surf: &mut Surface,
+    live_db: &[f32; RTA_BINS],
+    peak_db: &[f32; RTA_BINS],
+    snap_a: Option<&[f32; RTA_BINS]>,
+    snap_b: Option<&[f32; RTA_BINS]>,
+    cursor_freq_hz: f32,
+) {
     let w = surf.w as i32;
     let h = surf.h as i32;
     surf.clear(OPTICAL_BG);
@@ -698,6 +761,17 @@ pub fn render_rta(
         let x = fx(f).round() as i32;
         surf.vline(x, pad_t, h - pad_b, OPTICAL_GRID);
         surf.draw_text_centered(x, h - pad_b + 7, lbl, OPTICAL_MUTED, 1);
+    }
+
+    // Optional reference snapshots A / B behind live curve
+    for (snap, col) in [(snap_b, SLATE), (snap_a, AMBER)] {
+        if let Some(curve) = snap {
+            for i in 1..RTA_BINS {
+                let f0 = 20.0 * 1000.0_f32.powf((i - 1) as f32 / (RTA_BINS - 1) as f32);
+                let f1 = 20.0 * 1000.0_f32.powf(i as f32 / (RTA_BINS - 1) as f32);
+                surf.line_thick(fx(f0), dy(curve[i - 1]), fx(f1), dy(curve[i]), 1.1, col);
+            }
+        }
     }
 
     // Translucent fill under live curve + stroke live + stroke peak hold
@@ -817,19 +891,22 @@ pub fn render_true_peak_meters(surf: &mut Surface, level_l: f32, level_r: f32, h
 /// 7. Exact 6-string guitar chord diagram (`x-2-4-2-3-2` for `Bm7`, barre pills & finger dots).
 pub fn render_guitar_chord(surf: &mut Surface, v: &GuitarVoicing) {
     surf.clear(PAPER_WHITE);
-    let x0 = 28;
+    let x0 = if v.base_fret >= 10 { 36 } else { 28 };
     let y0 = 22;
-    let sw = 17;
+    let sw = 16;
     let fh = 22;
 
     if v.base_fret > 1 {
         surf.draw_text_right(x0 - 8, y0 + fh / 2 - 3, &format!("{}e", v.base_fret), Rgb::hex(0x6B665E), 1);
     }
 
-    // Horizontal frets
+    // Horizontal frets (thick dark nut ONLY when base_fret <= 1)
+    let has_nut = v.base_fret <= 1;
     for f in 0..=4 {
         let y = y0 + f * fh;
-        surf.fill_rect(x0, y, 5 * sw + 1, if f == 0 { 3 } else { 1 }, if f == 0 { INK_DARK } else { Rgb::hex(0xC9C4BA) });
+        let thick = if f == 0 && has_nut { 3 } else { 1 };
+        let col = if f == 0 && has_nut { INK_DARK } else { Rgb::hex(0xC9C4BA) };
+        surf.fill_rect(x0, y, 5 * sw + 1, thick, col);
     }
     // Vertical strings 6..1
     for s in 0..6 {
@@ -932,22 +1009,24 @@ pub fn render_circle_of_fifths(surf: &mut Surface, selected_idx: usize, dark: bo
     let cx = surf.w as f32 * 0.5;
     let cy = surf.h as f32 * 0.5;
     let r_out = cx.min(cy) - 4.0;
-    let r_mid = r_out * 0.67;
-    let r_in = r_out * 0.36;
+    let r_mid = r_out * 0.65;
+    let r_in = r_out * 0.31;
 
     let sel = selected_idx % 12;
     let n1 = (sel + 11) % 12;
     let n2 = (sel + 1) % 12;
 
-    for y in 0..surf.h as i32 {
-        for x in 0..surf.w as i32 {
+    let sw = surf.w;
+    let sh = surf.h;
+    let sl = surf.buf.make_mut_slice();
+    for y in 0..sh as i32 {
+        for x in 0..sw as i32 {
             let dx = x as f32 - cx;
             let dy = y as f32 - cy;
             let dist = (dx * dx + dy * dy).sqrt();
             if dist > r_out + 0.5 || dist < r_in - 0.5 {
                 continue;
             }
-            // Clockwise angle from top (-90 deg)
             let mut deg = dy.atan2(dx).to_degrees() + 90.0;
             if deg < 0.0 {
                 deg += 360.0;
@@ -974,14 +1053,14 @@ pub fn render_circle_of_fifths(surf: &mut Surface, selected_idx: usize, dark: bo
             } else {
                 neutral_in
             };
-            surf.set_px(x, y, col);
+            set_px_raw(sl, sw, sh, x, y, col);
         }
     }
 
     for k in &CIRCLE_OF_FIFTHS {
         let ang = (k.index as f32 * 30.0 - 90.0).to_radians();
         let rm = (r_out + r_mid) * 0.5;
-        let rn = (r_mid + r_in) * 0.5;
+        let rn = (r_mid + r_in) * 0.51;
         let mx = (cx + ang.cos() * rm).round() as i32;
         let my = (cy + ang.sin() * rm).round() as i32;
         let nx = (cx + ang.cos() * rn).round() as i32;
@@ -993,8 +1072,15 @@ pub fn render_circle_of_fifths(surf: &mut Surface, selected_idx: usize, dark: bo
             text_sub
         };
         surf.draw_text_centered(mx, my - 3, k.major_fr, mcol, 1);
-        let short_m: String = k.minor_fr.chars().take(4).collect();
-        surf.draw_text_centered(nx, ny - 3, &short_m, ncol, 1);
+        let short_m = match k.minor_fr {
+            "sol#m" => "g#m",
+            "ré#m" => "d#m",
+            "sibm" => "bbm",
+            "fa#m" => "f#m",
+            "do#m" => "c#m",
+            other => other,
+        };
+        surf.draw_text_centered(nx, ny - 3, short_m, ncol, 1);
     }
 
     let ck = &CIRCLE_OF_FIFTHS[sel];
@@ -1090,4 +1176,165 @@ pub fn cof_hit_test_index(norm_x: f32, norm_y: f32) -> Option<usize> {
         deg += 360.0;
     }
     Some((((deg + 15.0) % 360.0) / 30.0).floor() as usize % 12)
+}
+
+/// 11. 12-fret horizontal guitar fretboard showing all scale tones (standard tuning E2-A2-D3-G3-B3-E4).
+pub fn render_guitar_fretboard_scale(surf: &mut Surface, root_pc: usize, scale_semis: &[i32]) {
+    let w = surf.w as i32;
+    let h = surf.h as i32;
+    surf.clear(PAPER_WHITE);
+
+    let x0 = 26;
+    let y0 = 16;
+    let fw = ((w - x0 - 12) as f32 / 12.0).max(16.0);
+    let sh = ((h - y0 - 20) as f32 / 5.0).max(12.0);
+    let r_pc = (root_pc % 12) as i32;
+    let in_scale: Vec<i32> = scale_semis.iter().map(|&s| (r_pc + s).rem_euclid(12)).collect();
+
+    // Open-string pitch classes (top=high e4, bottom=low E2)
+    let open_pcs = [4_i32, 11, 7, 2, 9, 4];
+    let str_lbls = ["e", "B", "G", "D", "A", "E"];
+
+    // Fret inlays (3, 5, 7, 9, 12)
+    let mid_y = y0 as f32 + sh * 2.5;
+    for fr in [3, 5, 7, 9] {
+        let fx = x0 as f32 + (fr as f32 - 0.5) * fw;
+        surf.fill_circle(fx, mid_y, 3.0, Rgb::hex(0xE6E2DA));
+    }
+    let f12x = x0 as f32 + 11.5 * fw;
+    surf.fill_circle(f12x, y0 as f32 + sh * 1.5, 3.0, Rgb::hex(0xE6E2DA));
+    surf.fill_circle(f12x, y0 as f32 + sh * 3.5, 3.0, Rgb::hex(0xE6E2DA));
+
+    // Frets
+    for f in 0..=12 {
+        let x = (x0 as f32 + f as f32 * fw).round() as i32;
+        surf.fill_rect(x, y0, if f == 0 { 3 } else { 1 }, (sh * 5.0).round() as i32 + 1, if f == 0 { INK_DARK } else { Rgb::hex(0xC9C4BA) });
+        if matches!(f, 0 | 3 | 5 | 7 | 9 | 12) {
+            let lx = if f == 0 { x } else { (x0 as f32 + (f as f32 - 0.5) * fw).round() as i32 };
+            surf.draw_text_centered(lx, h - 12, &f.to_string(), OPTICAL_MUTED, 1);
+        }
+    }
+
+    // Strings & scale dots
+    for s in 0..6 {
+        let y = (y0 as f32 + s as f32 * sh).round() as i32;
+        surf.hline(x0, (x0 as f32 + 12.0 * fw).round() as i32, y, OPTICAL_MUTED);
+        surf.draw_text_right(x0 - 12, y - 3, str_lbls[s], OPTICAL_MUTED, 1);
+        for f in 0..=12 {
+            let pc = (open_pcs[s] + f).rem_euclid(12);
+            if !in_scale.contains(&pc) {
+                continue;
+            }
+            let cx = if f == 0 {
+                (x0 - 6) as f32
+            } else {
+                x0 as f32 + (f as f32 - 0.5) * fw
+            };
+            let is_root = pc == r_pc;
+            surf.fill_circle(cx, y as f32, if f == 0 { 4.2 } else { 5.2 }, if is_root { VERMILION } else { INK_DARK });
+        }
+    }
+}
+
+/// 12. Vocal timbre log spectrum (`80 Hz .. 6 kHz`) highlighting `2.5–3.5 kHz` singer's formant band.
+pub fn render_vocal_spectrum(surf: &mut Surface, bins_96: &[f32; 96], f0_hz: Option<f32>) {
+    let w = surf.w as i32;
+    let h = surf.h as i32;
+    surf.clear(OPTICAL_BG);
+
+    let pad_l = 40;
+    let pad_r = 16;
+    let pad_t = 24;
+    let pad_b = 22;
+    let pw = (w - pad_l - pad_r).max(20) as f32;
+    let ph = (h - pad_t - pad_b).max(20) as f32;
+    let f_min = 80.0_f32;
+    let f_max = 6000.0_f32;
+    let fx = |f: f32| -> f32 { pad_l as f32 + ((f.clamp(f_min, f_max) / f_min).ln() / (f_max / f_min).ln()) * pw };
+    let dy = |db: f32| -> f32 { pad_t as f32 + ((0.0 - db.clamp(-80.0, 0.0)) / 80.0) * ph };
+
+    // Highlight singer's formant band (2.5 kHz .. 3.5 kHz)
+    let x_sf0 = fx(2500.0).round() as i32;
+    let x_sf1 = fx(3500.0).round() as i32;
+    surf.blend_rect(x_sf0, pad_t, (x_sf1 - x_sf0).max(4), (ph).round() as i32, AMBER, 0.14);
+    surf.draw_text_centered((x_sf0 + x_sf1) / 2, pad_t + 3, "Formant", AMBER, 1);
+
+    for db in [0, -20, -40, -60, -80] {
+        let y = dy(db as f32).round() as i32;
+        surf.hline(pad_l, w - pad_r, y, if db == 0 { OPTICAL_LINE } else { OPTICAL_GRID });
+        surf.draw_text_right(pad_l - 6, y - 3, &format!("{db}"), OPTICAL_MUTED, 1);
+    }
+    for (f, lbl) in [(100.0, "100"), (250.0, "250"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (3000.0, "3k"), (6000.0, "6k")] {
+        let x = fx(f).round() as i32;
+        surf.vline(x, pad_t, h - pad_b, OPTICAL_GRID);
+        surf.draw_text_centered(x, h - pad_b + 6, lbl, OPTICAL_MUTED, 1);
+    }
+
+    if let Some(f0) = f0_hz {
+        if (f_min..=f_max).contains(&f0) {
+            let x = fx(f0).round() as i32;
+            surf.vline_dashed(x, pad_t, h - pad_b, 3, 3, FOREST_BRIGHT);
+            surf.draw_text(x + 4, pad_t + 3, "f0", FOREST_BRIGHT, 1);
+        }
+    }
+
+    let bot_y = h - pad_b;
+    for i in 1..bins_96.len() {
+        let x0 = pad_l as f32 + ((i - 1) as f32 / (bins_96.len() - 1) as f32) * pw;
+        let x1 = pad_l as f32 + (i as f32 / (bins_96.len() - 1) as f32) * pw;
+        let y0 = dy(bins_96[i - 1]);
+        let y1 = dy(bins_96[i]);
+        let ix = x1.round() as i32;
+        let yy = y1.round() as i32;
+        for y in yy..bot_y {
+            surf.blend_px(ix, y, TEAL_BRIGHT, 0.16);
+        }
+        surf.line_thick(x0, y0, x1, y1, 2.0, TEAL_BRIGHT);
+    }
+    surf.draw_text(pad_l, 4, "Spectre vocal (80 Hz - 6 kHz)", OPTICAL_TEXT, 1);
+}
+
+/// 13. Stereo Lissajous M/S vectorscope / goniometer.
+pub fn render_goniometer(surf: &mut Surface, left: &[f32], right: &[f32]) {
+    let w = surf.w as i32;
+    let h = surf.h as i32;
+    surf.clear(OPTICAL_BG);
+
+    let cx = w as f32 * 0.5;
+    let cy = h as f32 * 0.5;
+    let rad = (cx.min(cy) - 18.0).max(20.0);
+
+    // Subtle M/S diamond and crosshair axes
+    surf.vline(cx.round() as i32, (cy - rad).round() as i32, (cy + rad).round() as i32, OPTICAL_GRID);
+    surf.hline((cx - rad).round() as i32, (cx + rad).round() as i32, cy.round() as i32, OPTICAL_GRID);
+    let diag = rad * 0.7071;
+    surf.line_thick(cx - diag, cy + diag, cx + diag, cy - diag, 1.0, OPTICAL_LINE);
+    surf.line_thick(cx - diag, cy - diag, cx + diag, cy + diag, 1.0, OPTICAL_LINE);
+
+    surf.draw_text_centered(cx.round() as i32, (cy - rad - 11.0).round() as i32, "M", OPTICAL_MUTED, 1);
+    surf.draw_text((cx - rad - 9.0).round() as i32, (cy - 3.0).round() as i32, "-S", OPTICAL_MUTED, 1);
+    surf.draw_text((cx + rad + 3.0).round() as i32, (cy - 3.0).round() as i32, "+S", OPTICAL_MUTED, 1);
+    surf.draw_text((cx - diag - 7.0).round() as i32, (cy - diag - 8.0).round() as i32, "L", OPTICAL_MUTED, 1);
+    surf.draw_text((cx + diag + 2.0).round() as i32, (cy - diag - 8.0).round() as i32, "R", OPTICAL_MUTED, 1);
+
+    let n = left.len().min(right.len());
+    if n < 2 {
+        return;
+    }
+    let step = (n / 360).max(1);
+    let sw = surf.w;
+    let sh = surf.h;
+    let sl = surf.buf.make_mut_slice();
+    for i in (0..n).step_by(step) {
+        let l = left[i].clamp(-1.0, 1.0);
+        let r = right[i].clamp(-1.0, 1.0);
+        // Rotated 45 deg: M = (L + R) * 0.707 (up), S = (R - L) * 0.707 (right)
+        let s = (r - l) * 0.7071;
+        let m = (l + r) * 0.7071;
+        let px = (cx + s * rad).round() as i32;
+        let py = (cy - m * rad).round() as i32;
+        blend_px_raw(sl, sw, sh, px, py, TEAL_BRIGHT, 0.78);
+        blend_px_raw(sl, sw, sh, px + 1, py, TEAL_BRIGHT, 0.35);
+        blend_px_raw(sl, sw, sh, px, py + 1, TEAL_BRIGHT, 0.35);
+    }
 }

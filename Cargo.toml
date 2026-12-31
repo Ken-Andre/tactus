@@ -27,6 +27,10 @@ symphonia = { version = "0.5", default-features = false, features = ["pcm", "wav
 winresource = "0.1"
 
 [profile.release]
-opt-level = 3
+opt-level = "s"
 lto = "thin"
 strip = "symbols"
+codegen-units = 1
+
+[profile.release.package.core-dsp]
+opt-level = 3

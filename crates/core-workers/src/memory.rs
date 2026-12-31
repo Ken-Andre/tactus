@@ -291,6 +291,96 @@ pub fn primary_work_area() -> Option<(i32, i32, i32, i32)> {
     None
 }
 
+/// Returns `(output_device_count, input_device_count)` via lightweight Win32 `winmm.dll` (zero `cpal`).
+#[cfg(windows)]
+pub fn count_win32_audio_devices() -> (u32, u32) {
+    #[link(name = "winmm")]
+    extern "system" {
+        fn waveOutGetNumDevs() -> u32;
+        fn waveInGetNumDevs() -> u32;
+    }
+    unsafe { (waveOutGetNumDevs(), waveInGetNumDevs()) }
+}
+
+#[cfg(not(windows))]
+pub fn count_win32_audio_devices() -> (u32, u32) {
+    (0, 0)
+}
+
+/// Returns `true` if Windows AppsUseLightTheme registry key is 0 (dark mode).
+#[cfg(windows)]
+pub fn windows_prefers_dark_mode() -> bool {
+    const HKEY_CURRENT_USER: isize = -2147483647; // 0x80000001
+    const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegGetValueW(
+            hkey: isize,
+            sub_key: *const u16,
+            value: *const u16,
+            flags: u32,
+            pdw_type: *mut u32,
+            pv_data: *mut u8,
+            pcb_data: *mut u32,
+        ) -> i32;
+    }
+    let sub: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0"
+        .encode_utf16()
+        .collect();
+    let val: Vec<u16> = "AppsUseLightTheme\0".encode_utf16().collect();
+    let mut data: u32 = 1;
+    let mut size: u32 = 4;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            sub.as_ptr(),
+            val.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&mut data as *mut u32) as *mut u8,
+            &mut size,
+        )
+    };
+    status == 0 && data == 0
+}
+
+#[cfg(not(windows))]
+pub fn windows_prefers_dark_mode() -> bool {
+    false
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VoiceProfile {
+    pub name: String,
+    pub low_midi: u8,
+    pub high_midi: u8,
+    pub comfort_low: u8,
+    pub comfort_high: u8,
+    pub fach: String,
+}
+
+pub fn load_voice_profiles() -> Vec<VoiceProfile> {
+    let p = crate::cache::tactus_data_dir().join("voice_profiles.json");
+    let Ok(txt) = std::fs::read_to_string(p) else {
+        return Vec::new();
+    };
+    serde_json::from_str(&txt).unwrap_or_default()
+}
+
+pub fn save_voice_profile(profile: VoiceProfile) -> Result<(), String> {
+    let dir = crate::cache::tactus_data_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Création dossier profils : {e}"))?;
+    let mut list = load_voice_profiles();
+    if let Some(existing) = list.iter_mut().find(|v| v.name == profile.name) {
+        *existing = profile;
+    } else {
+        list.push(profile);
+    }
+    let txt = serde_json::to_string_pretty(&list).map_err(|e| format!("JSON profils : {e}"))?;
+    std::fs::write(dir.join("voice_profiles.json"), txt)
+        .map_err(|e| format!("Écriture profils : {e}"))
+}
+
 /// Returns `(running_child_app_count, total_working_set_mb_including_toolbox)`.
 pub fn suite_memory_summary(app_exes: &[&str]) -> (usize, f32) {
     let mut total_ws = current_process_memory_mb().working_set_mb;
