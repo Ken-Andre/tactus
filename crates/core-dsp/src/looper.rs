@@ -68,6 +68,10 @@ impl ABLooper {
         self.source_sample_rate
     }
 
+    pub fn set_output_sample_rate(&mut self, output_sample_rate: f32) {
+        self.output_sample_rate = output_sample_rate.max(8_000.0);
+    }
+
     pub fn set_playing(&mut self, playing: bool) {
         self.playing = playing;
     }

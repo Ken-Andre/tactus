@@ -74,11 +74,13 @@ struct AppState {
     last_detected_midi: u8,
     last_detected_hz: Option<f32>,
 
-    // Audio devices (hardware-agnostic cycling)
+    // Audio devices (hardware-agnostic cycling + hot-plug tracking)
     out_devices: Vec<AudioDeviceInfo>,
     in_devices: Vec<AudioDeviceInfo>,
     out_dev_idx: usize,
     in_dev_idx: usize,
+    last_hotplug_gen: u64,
+    timbre_silent_ticks: u32,
 
     // Pre-allocated pixel surfaces (0 alloc per frame)
     s_voix: Surface,
@@ -915,6 +917,8 @@ fn main() -> Result<(), slint::PlatformError> {
         in_devices,
         out_dev_idx,
         in_dev_idx,
+        last_hotplug_gen: 0,
+        timbre_silent_ticks: 0,
         s_voix: Surface::new(780, 290),
         s_voix_piano: Surface::new(380, 118),
         s_voix_spec: Surface::new(920, 290),
@@ -1087,7 +1091,7 @@ fn main() -> Result<(), slint::PlatformError> {
     win.set_ram_footer(format!("{:.0} Mo · hors ligne", mem.working_set_mb).into());
     win.set_status_left(
         if let Some(ref e) = *engine.borrow() {
-            format!("{} · {} kHz · 24 bit", e.output_device_name, sr / 1000)
+            format!("{} · {} kHz · 24 bit", e.output_device_name(), sr / 1000)
         } else {
             "Mode silencieux (aucune sortie audio) · 48 kHz".into()
         }
@@ -2490,6 +2494,21 @@ fn main() -> Result<(), slint::PlatformError> {
         let sub = w.get_sub_tab();
 
         if let Some(ref eng) = *eng_tm.borrow() {
+            // Detect automatic WASAPI hot-plug reconnect (headphone plug/unplug, BT switch)
+            let hp_gen = eng.hotplug_generation();
+            if hp_gen != s.last_hotplug_gen {
+                s.last_hotplug_gen = hp_gen;
+                let new_sr = eng.sample_rate();
+                s.sample_rate = new_sr;
+                s.out_devices = list_output_devices();
+                s.in_devices = list_input_devices();
+                s.out_dev_idx = s.out_devices.iter().position(|d| d.is_default).unwrap_or(0);
+                s.in_dev_idx = s.in_devices.iter().position(|d| d.is_default).unwrap_or(0);
+                let out_name = eng.output_device_name();
+                w.set_status_left(format!("{out_name} · {} kHz · 24 bit", new_sr / 1000).into());
+                w.set_status_right(format!("Audio basculé : {out_name}").into());
+                sync_devices_ui(&w, s, &Some(eng.clone()));
+            }
             let tel = eng.telemetry();
             let active_sr = eng.active_analysis_sample_rate().max(8_000) as f32;
             w.set_metro_beat(tel.current_beat as i32);
@@ -2517,7 +2536,10 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut lbuf = std::mem::take(&mut s.analysis_l);
             let mut rbuf = std::mem::take(&mut s.analysis_r);
             let new_frames = eng.drain_analysis_frames(&mut lbuf, &mut rbuf, 4096);
-            let has_energy = new_frames > 0 && lbuf.iter().take(2048).any(|x| x.abs() > 0.005);
+            let recent_start = lbuf.len().saturating_sub(2048);
+            let recent_l = &lbuf[recent_start..];
+            let has_energy = recent_l.iter().any(|x| x.abs() > 0.005);
+            let has_fresh_energy = new_frames > 0 && has_energy;
 
             if page == 0 {
                 let target_midi = if tel.vocalise_active {
@@ -2526,6 +2548,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     None
                 };
                 if has_energy {
+                    s.timbre_silent_ticks = 0;
                     s.yin.set_sample_rate(active_sr);
                     if let Some(pr) = s.yin.detect(&lbuf, 0.14) {
                         let mf = 69.0 + 12.0 * (pr.freq_hz / 440.0).log2();
@@ -2578,8 +2601,8 @@ fn main() -> Result<(), slint::PlatformError> {
                             }
                         }
                     }
-                    if sub == 2 && s.tick % 2 == 0 {
-                        let tm = analyze_voice_timbre(&lbuf[..lbuf.len().min(2048)], active_sr);
+                    if sub == 2 {
+                        let tm = analyze_voice_timbre(recent_l, active_sr);
                         w.set_timbre_centroid_text(format!("{} Hz", fmt_comma(tm.spectral_centroid_hz, 0)).into());
                         w.set_timbre_hnr_text(format!("{} dB", fmt_comma(tm.hnr_db, 1)).into());
                         w.set_timbre_presence_text(format!("{}{} dB", if tm.presence_db >= 0.0 { "+" } else { "" }, fmt_comma(tm.presence_db, 1)).into());
@@ -2587,8 +2610,11 @@ fn main() -> Result<(), slint::PlatformError> {
                         render_vocal_spectrum(&mut s.s_voix_spec, &tm.vocal_bins, s.last_detected_hz);
                         w.set_voix_spec_img(s.s_voix_spec.to_image());
                     }
-                } else if sub == 2 && s.tick % 8 == 0 {
-                    w.set_timbre_rms_text("−∞ dBFS".into());
+                } else if sub == 2 {
+                    s.timbre_silent_ticks = s.timbre_silent_ticks.saturating_add(1);
+                    if s.timbre_silent_ticks >= 12 {
+                        w.set_timbre_rms_text("−∞ dBFS".into());
+                    }
                 }
             } else if page == 1 && tel.stems_playing {
                 s.last_sep_pos = tel.stems_pos_frac;
@@ -2645,7 +2671,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
             } else if page == 3 && sub != 3 {
-                if has_energy {
+                if has_fresh_energy {
                     let take_n = new_frames.min(2048).min(lbuf.len());
                     let l_slice = &lbuf[lbuf.len() - take_n..];
                     let r_slice = &rbuf[rbuf.len() - take_n..];

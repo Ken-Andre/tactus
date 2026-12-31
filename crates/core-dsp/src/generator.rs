@@ -629,8 +629,14 @@ impl ChordSynth {
     pub fn trigger(&mut self, freqs_hz: &[f32]) {
         self.count = freqs_hz.len().min(6);
         for i in 0..self.count {
-            self.freqs[i] = freqs_hz[i].clamp(35.0, 4_000.0);
+            self.freqs[i] = freqs_hz[i].clamp(25.0, 4_000.0);
         }
+        let decay_s = if self.count == 1 && self.freqs[0] < 90.0 {
+            1.8
+        } else {
+            0.85
+        };
+        self.decay_coeff = (-1.0 / (decay_s * self.sample_rate)).exp();
         self.target_env = 0.9;
     }
 
@@ -722,7 +728,7 @@ impl DroneSynth {
 
     pub fn configure(&mut self, active: bool, freq_hz: f32) {
         self.active = active;
-        self.base_freq_hz = freq_hz.clamp(35.0, 260.0);
+        self.base_freq_hz = freq_hz.clamp(25.0, 260.0);
     }
 
     #[inline]

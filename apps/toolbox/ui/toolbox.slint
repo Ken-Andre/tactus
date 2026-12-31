@@ -457,6 +457,7 @@ export component ToolboxWindow inherits Window {
         // SETTINGS VIEW (in-place drill-down)
         if root.show-settings : ScrollView {
             vertical-stretch: 1;
+            content-width: self.visible-width;
             VerticalLayout {
                 padding: 18px;
                 spacing: 14px;
@@ -618,6 +619,7 @@ export component ToolboxWindow inherits Window {
                             font-family: TactusTheme.font-mono;
                             font-size: 11px;
                             color: TactusTheme.text-muted;
+                            wrap: word-wrap;
                         }
                     }
                 }
@@ -775,6 +777,7 @@ export component ToolboxWindow inherits Window {
         // TAB 1: PACKS HORS LIGNE
         if !root.show-settings && root.active-tab == 1 : ScrollView {
             vertical-stretch: 1;
+            content-width: self.visible-width;
             VerticalLayout {
                 padding: 16px;
                 spacing: 12px;
@@ -784,6 +787,7 @@ export component ToolboxWindow inherits Window {
                     font-family: TactusTheme.font-mono;
                     font-size: 11px;
                     color: TactusTheme.text-muted;
+                    wrap: word-wrap;
                 }
 
                 Rectangle {

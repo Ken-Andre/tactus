@@ -324,14 +324,232 @@ impl AnalysisDrainer {
     }
 }
 
+/// RAII wrapper returning DSP state / ring-buffer endpoints cleanly to the supervisor
+/// when a dead or invalidated CPAL `Stream` is dropped. Never locks inside the RT callback.
+struct ReturnOnDrop<T> {
+    val: Option<T>,
+    home: Arc<Mutex<Option<T>>>,
+}
+
+impl<T> ReturnOnDrop<T> {
+    #[inline]
+    fn get_mut(&mut self) -> Option<&mut T> {
+        self.val.as_mut()
+    }
+}
+
+impl<T> Drop for ReturnOnDrop<T> {
+    fn drop(&mut self) {
+        if let Some(v) = self.val.take() {
+            if let Ok(mut g) = self.home.lock() {
+                *g = Some(v);
+            }
+        }
+    }
+}
+
+struct OutputDspState {
+    sr: u32,
+    cons: rtrb::Consumer<AudioCommand>,
+    lb_prod: rtrb::Producer<(f32, f32)>,
+    gen: SignalGenerator,
+    gen_on: bool,
+    gen_kind: SignalKind,
+    gen_freq_hz: f32,
+    gen_level_dbfs: f32,
+    gen_route: ChannelRoute,
+    gen_invert_r: bool,
+    met: MetronomeEngine,
+    met_active: bool,
+    met_bpm: f32,
+    met_num: u8,
+    met_denom: u8,
+    met_subdiv: Subdivision,
+    met_swing: f32,
+    met_timbre: u8,
+    met_accents: [u8; 16],
+    met_trainer: (bool, f32, u32, f32, u32, u32),
+    drone: DroneSynth,
+    drone_active: bool,
+    drone_freq_hz: f32,
+    chord: ChordSynth,
+    vocalise: VocalisePlayer,
+    looper: ABLooper,
+    stems: StemPlayer,
+    lim: TruePeakMasterLimiter,
+    muted: bool,
+    bus_invert_r: bool,
+    mono_sum: bool,
+    fade_in: f32,
+    fade_step: f32,
+}
+
+impl OutputDspState {
+    fn new(sr: u32, cons: rtrb::Consumer<AudioCommand>, lb_prod: rtrb::Producer<(f32, f32)>) -> Self {
+        let srf = sr.max(8_000) as f32;
+        Self {
+            sr: sr.max(8_000),
+            cons,
+            lb_prod,
+            gen: SignalGenerator::new(srf),
+            gen_on: false,
+            gen_kind: SignalKind::PinkNoise,
+            gen_freq_hz: 1000.0,
+            gen_level_dbfs: -20.0,
+            gen_route: ChannelRoute::Stereo,
+            gen_invert_r: false,
+            met: MetronomeEngine::new(srf),
+            met_active: false,
+            met_bpm: 96.0,
+            met_num: 6,
+            met_denom: 8,
+            met_subdiv: Subdivision::Quarter,
+            met_swing: 50.0,
+            met_timbre: 0,
+            met_accents: MetronomeEngine::default_accents_meter(6, 8),
+            met_trainer: (false, 2.0, 4, 132.0, 3, 0),
+            drone: DroneSynth::new(srf),
+            drone_active: false,
+            drone_freq_hz: 73.416,
+            chord: ChordSynth::new(srf),
+            vocalise: VocalisePlayer::new(srf),
+            looper: ABLooper::new(srf),
+            stems: StemPlayer::new(sr),
+            lim: TruePeakMasterLimiter::new(srf, LimiterMode::Live, -1.0, 30.0, true),
+            muted: false,
+            bus_invert_r: false,
+            mono_sum: false,
+            fade_in: 0.0,
+            fade_step: 1.0 / (0.015 * srf).max(1.0),
+        }
+    }
+
+    /// Re-arms smooth 15 ms anti-click fade-in and updates sample-rate-dependent DSP
+    /// while preserving all loaded stems, looper buffers, and active settings.
+    fn prepare_for_sr(&mut self, new_sr: u32) {
+        let target_sr = new_sr.max(8_000);
+        let srf = target_sr as f32;
+        self.fade_in = 0.0;
+        self.fade_step = 1.0 / (0.015 * srf).max(1.0);
+        self.lim.reset();
+        if target_sr != self.sr {
+            self.sr = target_sr;
+            self.gen = SignalGenerator::new(srf);
+            self.gen.set_route(self.gen_route);
+            self.gen.configure(self.gen_kind, self.gen_freq_hz, self.gen_level_dbfs);
+            self.met = MetronomeEngine::new(srf);
+            self.met.configure_meter(self.met_active, self.met_bpm, self.met_num, self.met_denom, self.met_subdiv, self.met_swing, self.met_timbre);
+            self.met.set_beat_accents(self.met_accents);
+            let (en, stp, ev, tgt, gp, gm) = self.met_trainer;
+            self.met.set_trainer(en, stp, ev, tgt, gp, gm);
+            self.drone = DroneSynth::new(srf);
+            self.drone.configure(self.drone_active, self.drone_freq_hz);
+            self.chord = ChordSynth::new(srf);
+            self.vocalise = VocalisePlayer::new(srf);
+            self.looper.set_output_sample_rate(srf);
+            self.stems.output_sr = srf as f64;
+            self.lim = TruePeakMasterLimiter::new(srf, LimiterMode::Live, -1.0, 30.0, true);
+        }
+    }
+
+    fn apply_cmd(&mut self, cmd: AudioCommand) {
+        match cmd {
+            AudioCommand::SetGenerator { active, kind, freq_hz, level_dbfs, route } => {
+                self.gen_on = active;
+                self.gen_kind = kind;
+                self.gen_freq_hz = freq_hz;
+                self.gen_level_dbfs = level_dbfs;
+                self.gen_route = route;
+                self.gen_invert_r = route == ChannelRoute::InvertRight;
+                self.gen.set_route(route);
+                self.gen.configure(kind, freq_hz, level_dbfs);
+            }
+            AudioCommand::SetMetronome { active, bpm, sig, subdiv } => {
+                let (n, d) = sig.to_num_denom();
+                self.met_active = active;
+                self.met_bpm = bpm;
+                self.met_num = n;
+                self.met_denom = d;
+                self.met_subdiv = subdiv;
+                self.met.configure_full(active, bpm, sig, subdiv);
+            }
+            AudioCommand::SetMetronomeMeter { active, bpm, numerator, denominator, subdiv, swing_pct, timbre } => {
+                self.met_active = active;
+                self.met_bpm = bpm;
+                self.met_num = numerator;
+                self.met_denom = denominator;
+                self.met_subdiv = subdiv;
+                self.met_swing = swing_pct;
+                self.met_timbre = timbre;
+                self.met.configure_meter(active, bpm, numerator, denominator, subdiv, swing_pct, timbre);
+            }
+            AudioCommand::SetMetronomeAccents(accents) => {
+                self.met_accents = accents;
+                self.met.set_beat_accents(accents);
+            }
+            AudioCommand::SetMetronomeTrainer { enabled, step_bpm, every_bars, target_bpm, gap_play_bars, gap_mute_bars } => {
+                self.met_trainer = (enabled, step_bpm, every_bars, target_bpm, gap_play_bars, gap_mute_bars);
+                self.met.set_trainer(enabled, step_bpm, every_bars, target_bpm, gap_play_bars, gap_mute_bars);
+            }
+            AudioCommand::SetDrone { active, freq_hz } => {
+                self.drone_active = active;
+                self.drone_freq_hz = freq_hz;
+                self.drone.configure(active, freq_hz);
+            }
+            AudioCommand::TriggerChord(freqs, n) => self.chord.trigger(&freqs[..n.min(6)]),
+            AudioCommand::PlaySequence { steps, step_ms, looping } => self.chord.start_sequence(steps, step_ms, looping),
+            AudioCommand::StopSequence => self.chord.stop_sequence(),
+            AudioCommand::StartVocalise { program, low_midi, high_midi, tempo_bpm, looping, modulate } => {
+                self.vocalise.start_full(program, low_midi, high_midi, tempo_bpm, looping, modulate);
+            }
+            AudioCommand::UpdateVocalise { program, low_midi, high_midi, tempo_bpm, looping, modulate } => {
+                self.vocalise.update_options(program, low_midi, high_midi, tempo_bpm, looping, modulate);
+            }
+            AudioCommand::StopVocalise => self.vocalise.stop(),
+            AudioCommand::SetPhaseInvertRight(inv) => self.bus_invert_r = inv,
+            AudioCommand::SetMonoSum(m) => self.mono_sum = m,
+            AudioCommand::LoadLooper { left, right, sample_rate } => {
+                self.looper.load_stereo(left, right, sample_rate as f32);
+            }
+            AudioCommand::SetLooper { playing, a_frac, b_frac, speed, semitones } => {
+                self.looper.set_loop_frac(a_frac, b_frac);
+                self.looper.set_speed(speed);
+                self.looper.set_semitones(semitones);
+                self.looper.set_playing(playing);
+            }
+            AudioCommand::LoadStems(sb) => {
+                self.stems.stems = Some(sb);
+                self.stems.pos_f = 0.0;
+            }
+            AudioCommand::SetStemsPlayback { playing, looping, seek_frac } => {
+                self.stems.playing = playing;
+                self.stems.looping = looping;
+                if let Some(frac) = seek_frac {
+                    self.stems.pos_f = (frac.clamp(0.0, 0.999) as f64) * self.stems.len() as f64;
+                }
+            }
+            AudioCommand::SetStemMix { idx, gain, solo, mute } => {
+                if idx < 4 {
+                    self.stems.gains[idx] = gain.clamp(0.0, 1.5);
+                    self.stems.solos[idx] = solo;
+                    self.stems.mutes[idx] = mute;
+                }
+            }
+            AudioCommand::SetMonitorLoopback(_) => {}
+            AudioCommand::SetMute(m) => self.muted = m,
+        }
+    }
+}
+
 pub struct AudioEngineHandle {
     tx: Sender<AudioCommand>,
     stop_flag: Arc<AtomicBool>,
-    sample_rate: u32,
+    sample_rate: Arc<AtomicU32>,
     input_sample_rate: Arc<AtomicU32>,
     input_running: Arc<AtomicBool>,
     output_running: Arc<AtomicBool>,
     monitor_loopback: Arc<AtomicBool>,
+    hotplug_gen: Arc<AtomicU64>,
     peak_bits: Arc<AtomicU32>,
     rms_bits: Arc<AtomicU32>,
     beat: Arc<AtomicU8>,
@@ -349,8 +567,8 @@ pub struct AudioEngineHandle {
     blocks: Arc<AtomicU64>,
     input_drainer: Mutex<AnalysisDrainer>,
     loopback_drainer: Mutex<AnalysisDrainer>,
-    pub output_device_name: String,
-    pub input_device_name: String,
+    output_device_name: Arc<Mutex<String>>,
+    input_device_name: Arc<Mutex<String>>,
 }
 
 impl Drop for AudioEngineHandle {
@@ -372,6 +590,15 @@ impl AudioEngineHandle {
         let stop_out = stop_flag.clone();
         let stop_in = stop_flag.clone();
 
+        let sample_rate = Arc::new(AtomicU32::new(48_000));
+        let input_sample_rate = Arc::new(AtomicU32::new(48_000));
+        let output_running = Arc::new(AtomicBool::new(false));
+        let input_running = Arc::new(AtomicBool::new(false));
+        let monitor_loopback = Arc::new(AtomicBool::new(true));
+        let hotplug_gen = Arc::new(AtomicU64::new(0));
+        let output_device_name = Arc::new(Mutex::new("En attente de périphérique".to_string()));
+        let input_device_name = Arc::new(Mutex::new("Entrée 1".to_string()));
+
         let peak_bits = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
         let rms_bits = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
         let beat = Arc::new(AtomicU8::new(0));
@@ -387,13 +614,10 @@ impl AudioEngineHandle {
         let vocalise_prog_bits = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
         let seq_playing = Arc::new(AtomicBool::new(false));
         let blocks = Arc::new(AtomicU64::new(0));
-        let output_running = Arc::new(AtomicBool::new(false));
-        let input_running = Arc::new(AtomicBool::new(false));
-        let input_sample_rate = Arc::new(AtomicU32::new(48_000));
-        let monitor_loopback = Arc::new(AtomicBool::new(true));
 
-        let (mut lb_prod, lb_cons) = RingBuffer::<(f32, f32)>::new(16_384);
-        let (mut in_prod, in_cons) = RingBuffer::<(f32, f32)>::new(16_384);
+        let (lb_prod, lb_cons) = RingBuffer::<(f32, f32)>::new(16_384);
+        let (in_prod, in_cons) = RingBuffer::<(f32, f32)>::new(16_384);
+        let (mut cmd_prod, cmd_cons) = RingBuffer::<AudioCommand>::new(512);
 
         let pk_cb = peak_bits.clone();
         let rms_cb = rms_bits.clone();
@@ -411,261 +635,357 @@ impl AudioEngineHandle {
         let sq_cb = seq_playing.clone();
         let blk_cb = blocks.clone();
         let out_run_cb = output_running.clone();
+        let out_sr_cb = sample_rate.clone();
+        let out_dev_cb = output_device_name.clone();
+        let out_hp_cb = hotplug_gen.clone();
         let out_name_req = output_name.map(|s| s.to_string());
 
         thread::spawn(move || {
-            let host = cpal::default_host();
-            let device = out_name_req
-                .as_deref()
-                .and_then(|target| {
-                    host.output_devices()
-                        .ok()
-                        .and_then(|mut ds| ds.find(|d| d.name().ok().as_deref() == Some(target)))
-                })
-                .or_else(|| host.default_output_device());
-            let device = match device {
-                Some(d) => d,
-                None => { let _ = ready_tx.send(Err("Aucune sortie audio détectée".into())); return; }
-            };
-            let dev_name = device.name().unwrap_or_else(|_| "Sortie standard".into());
-            let supported = match device.default_output_config() {
-                Ok(c) => c,
-                Err(e) => { let _ = ready_tx.send(Err(format!("Config sortie invalide : {e}"))); return; }
-            };
-            let sr = supported.sample_rate().0;
-            let channels = supported.channels() as usize;
-            let config: cpal::StreamConfig = supported.into();
+            let dsp_home = Arc::new(Mutex::new(Some(OutputDspState::new(48_000, cmd_cons, lb_prod))));
+            let mut first_attempt = true;
+            let mut ready_tx_opt = Some(ready_tx);
 
-            let (mut prod, mut cons) = RingBuffer::<AudioCommand>::new(512);
-            let mut gen = SignalGenerator::new(sr as f32);
-            let mut gen_on = false;
-            let mut gen_invert_r = false;
-            let mut met = MetronomeEngine::new(sr as f32);
-            let mut drone = DroneSynth::new(sr as f32);
-            let mut chord = ChordSynth::new(sr as f32);
-            let mut vocalise = VocalisePlayer::new(sr as f32);
-            let mut looper = ABLooper::new(sr as f32);
-            let mut stems = StemPlayer::new(sr);
-            let mut lim = TruePeakMasterLimiter::new(sr as f32, LimiterMode::Live, -1.0, 30.0, true);
-            let mut muted = false;
-            let mut bus_invert_r = false;
-            let mut mono_sum = false;
+            while !stop_out.load(Ordering::Relaxed) {
+                let host = cpal::default_host();
+                let device = out_name_req
+                    .as_deref()
+                    .and_then(|target| {
+                        host.output_devices()
+                            .ok()
+                            .and_then(|mut ds| ds.find(|d| d.name().ok().as_deref() == Some(target)))
+                    })
+                    .or_else(|| host.default_output_device());
 
-            let stream = device.build_output_stream(
-                &config,
-                move |data: &mut [f32], _| {
-                    while let Ok(cmd) = cons.pop() {
-                        match cmd {
-                            AudioCommand::SetGenerator { active, kind, freq_hz, level_dbfs, route } => {
-                                gen_on = active;
-                                gen_invert_r = route == ChannelRoute::InvertRight;
-                                gen.set_route(route);
-                                gen.configure(kind, freq_hz, level_dbfs);
-                            }
-                            AudioCommand::SetMetronome { active, bpm, sig, subdiv } => {
-                                met.configure_full(active, bpm, sig, subdiv);
-                            }
-                            AudioCommand::SetMetronomeMeter { active, bpm, numerator, denominator, subdiv, swing_pct, timbre } => {
-                                met.configure_meter(active, bpm, numerator, denominator, subdiv, swing_pct, timbre);
-                            }
-                            AudioCommand::SetMetronomeAccents(accents) => met.set_beat_accents(accents),
-                            AudioCommand::SetMetronomeTrainer { enabled, step_bpm, every_bars, target_bpm, gap_play_bars, gap_mute_bars } => {
-                                met.set_trainer(enabled, step_bpm, every_bars, target_bpm, gap_play_bars, gap_mute_bars);
-                            }
-                            AudioCommand::SetDrone { active, freq_hz } => drone.configure(active, freq_hz),
-                            AudioCommand::TriggerChord(freqs, n) => chord.trigger(&freqs[..n.min(6)]),
-                            AudioCommand::PlaySequence { steps, step_ms, looping } => chord.start_sequence(steps, step_ms, looping),
-                            AudioCommand::StopSequence => chord.stop_sequence(),
-                            AudioCommand::StartVocalise { program, low_midi, high_midi, tempo_bpm, looping, modulate } => {
-                                vocalise.start_full(program, low_midi, high_midi, tempo_bpm, looping, modulate);
-                            }
-                            AudioCommand::UpdateVocalise { program, low_midi, high_midi, tempo_bpm, looping, modulate } => {
-                                vocalise.update_options(program, low_midi, high_midi, tempo_bpm, looping, modulate);
-                            }
-                            AudioCommand::StopVocalise => vocalise.stop(),
-                            AudioCommand::SetPhaseInvertRight(inv) => bus_invert_r = inv,
-                            AudioCommand::SetMonoSum(m) => mono_sum = m,
-                            AudioCommand::LoadLooper { left, right, sample_rate } => {
-                                looper.load_stereo(left, right, sample_rate as f32);
-                            }
-                            AudioCommand::SetLooper { playing, a_frac, b_frac, speed, semitones } => {
-                                looper.set_loop_frac(a_frac, b_frac);
-                                looper.set_speed(speed);
-                                looper.set_semitones(semitones);
-                                looper.set_playing(playing);
-                            }
-                            AudioCommand::LoadStems(sb) => {
-                                stems.stems = Some(sb);
-                                stems.pos_f = 0.0;
-                            }
-                            AudioCommand::SetStemsPlayback { playing, looping, seek_frac } => {
-                                stems.playing = playing;
-                                stems.looping = looping;
-                                if let Some(frac) = seek_frac {
-                                    stems.pos_f = (frac.clamp(0.0, 0.999) as f64) * stems.len() as f64;
-                                }
-                            }
-                            AudioCommand::SetStemMix { idx, gain, solo, mute } => {
-                                if idx < 4 {
-                                    stems.gains[idx] = gain.clamp(0.0, 1.5);
-                                    stems.solos[idx] = solo;
-                                    stems.mutes[idx] = mute;
-                                }
-                            }
-                            AudioCommand::SetMonitorLoopback(_) => {}
-                            AudioCommand::SetMute(m) => muted = m,
-                        }
+                let Some(device) = device else {
+                    if let Some(rtx) = ready_tx_opt.take() {
+                        let _ = rtx.send(Ok((48_000, "En attente de périphérique".into())));
                     }
+                    thread::sleep(std::time::Duration::from_millis(500));
+                    continue;
+                };
 
-                    let mut pk = 0.0_f32;
-                    let mut sum_sq = 0.0_f32;
-                    let mut frames = 0usize;
+                let dev_name = device.name().unwrap_or_else(|_| "Sortie standard".into());
+                let supported = match device.default_output_config() {
+                    Ok(c) => c,
+                    Err(_) => {
+                        if let Some(rtx) = ready_tx_opt.take() {
+                            let _ = rtx.send(Ok((48_000, "En attente de périphérique".into())));
+                        }
+                        thread::sleep(std::time::Duration::from_millis(500));
+                        continue;
+                    }
+                };
+                let sr = supported.sample_rate().0;
+                let channels = supported.channels() as usize;
+                let config: cpal::StreamConfig = supported.into();
 
-                    for frame in data.chunks_mut(channels.max(1)) {
-                        let (l, r) = if muted {
-                            (0.0, 0.0)
-                        } else {
-                            let (gl, gr) = if gen_on { gen.next_stereo() } else { (0.0, 0.0) };
-                            let m = met.next_sample();
-                            let d = drone.next_sample();
-                            let c = chord.next_sample();
-                            let v = vocalise.next_sample();
-                            let (ll, lr) = looper.next_stereo();
-                            let (sl, sr_s) = stems.next_stereo();
-                            let mono = m + d + c + v;
-                            let mut out_l = gl + mono + ll + sl;
-                            let mut out_r = gr + mono + lr + sr_s;
-                            // Avoid double-inverting R when generator route is already L / -R
-                            if bus_invert_r && !(gen_on && gen_invert_r) {
-                                out_r = -out_r;
-                            }
-                            if mono_sum {
-                                let ms = 0.5 * (out_l + out_r);
-                                out_l = ms;
-                                out_r = ms;
-                            }
-                            lim.process_stereo(out_l, out_r)
+                let Some(mut dsp) = dsp_home.lock().ok().and_then(|mut g| g.take()) else {
+                    thread::sleep(std::time::Duration::from_millis(120));
+                    continue;
+                };
+                dsp.prepare_for_sr(sr);
+                let mut guarded = ReturnOnDrop { val: Some(dsp), home: dsp_home.clone() };
+                let err_flag = Arc::new(AtomicBool::new(false));
+                let err_cb = err_flag.clone();
+
+                let pk_c = pk_cb.clone();
+                let rms_c = rms_cb.clone();
+                let beat_c = beat_cb.clone();
+                let mbar_c = mbar_cb.clone();
+                let mbpm_c = mbpm_cb.clone();
+                let mgap_c = mgap_cb.clone();
+                let sp_c = sp_cb.clone();
+                let spl_c = spl_cb.clone();
+                let lp_c = lp_cb.clone();
+                let lpl_c = lpl_cb.clone();
+                let va_c = va_cb.clone();
+                let vf_c = vf_cb.clone();
+                let vp_c = vp_cb.clone();
+                let sq_c = sq_cb.clone();
+                let blk_c = blk_cb.clone();
+
+                let stream = device.build_output_stream(
+                    &config,
+                    move |data: &mut [f32], _| {
+                        let Some(st) = guarded.get_mut() else {
+                            data.fill(0.0);
+                            return;
                         };
-                        let _ = lb_prod.push((l, r));
-                        let a = l.abs().max(r.abs());
-                        if a > pk { pk = a; }
-                        sum_sq += 0.5 * (l * l + r * r);
-                        frames += 1;
-                        if frame.len() >= 2 {
-                            frame[0] = l;
-                            frame[1] = r;
-                            for extra in frame.iter_mut().skip(2) { *extra = 0.0; }
-                        } else if let Some(s0) = frame.first_mut() {
-                            *s0 = 0.5 * (l + r);
+                        while let Ok(cmd) = st.cons.pop() {
+                            st.apply_cmd(cmd);
                         }
-                    }
 
-                    let rms = if frames > 0 { (sum_sq / frames as f32).sqrt() } else { 0.0 };
-                    pk_cb.store(pk.to_bits(), Ordering::Relaxed);
-                    rms_cb.store(rms.to_bits(), Ordering::Relaxed);
-                    beat_cb.store(met.current_beat() as u8, Ordering::Relaxed);
-                    mbar_cb.store(met.current_bar(), Ordering::Relaxed);
-                    mbpm_cb.store(met.current_bpm().to_bits(), Ordering::Relaxed);
-                    mgap_cb.store(met.is_gap_muted(), Ordering::Relaxed);
-                    sp_cb.store(stems.pos_frac().to_bits(), Ordering::Relaxed);
-                    spl_cb.store(stems.playing, Ordering::Relaxed);
-                    lp_cb.store(looper.playhead_frac().to_bits(), Ordering::Relaxed);
-                    lpl_cb.store(looper.is_playing(), Ordering::Relaxed);
-                    va_cb.store(vocalise.is_active(), Ordering::Relaxed);
-                    vf_cb.store(vocalise.current_freq_hz().to_bits(), Ordering::Relaxed);
-                    vp_cb.store(vocalise.progress_frac().to_bits(), Ordering::Relaxed);
-                    sq_cb.store(chord.is_sequence_playing(), Ordering::Relaxed);
-                    blk_cb.fetch_add(1, Ordering::Relaxed);
-                },
-                |err| eprintln!("Erreur flux sortie audio : {err}"),
-                None,
-            );
+                        let mut pk = 0.0_f32;
+                        let mut sum_sq = 0.0_f32;
+                        let mut frames = 0usize;
 
-            match stream {
-                Ok(st) => {
-                    if let Err(e) = st.play() {
-                        let _ = ready_tx.send(Err(format!("Échec lecture flux : {e}")));
-                        return;
-                    }
-                    out_run_cb.store(true, Ordering::Relaxed);
-                    let _ = ready_tx.send(Ok((sr, dev_name)));
-                    while !stop_out.load(Ordering::Relaxed) {
-                        match rx.recv_timeout(std::time::Duration::from_millis(80)) {
-                            Ok(cmd) => {
-                                let _ = prod.push(cmd);
+                        for frame in data.chunks_mut(channels.max(1)) {
+                            let (l, r) = if st.muted {
+                                (0.0, 0.0)
+                            } else {
+                                let (gl, gr) = if st.gen_on { st.gen.next_stereo() } else { (0.0, 0.0) };
+                                let m = st.met.next_sample();
+                                let d = st.drone.next_sample();
+                                let c = st.chord.next_sample();
+                                let v = st.vocalise.next_sample();
+                                let (ll, lr) = st.looper.next_stereo();
+                                let (sl, sr_s) = st.stems.next_stereo();
+                                let mono = m + d + c + v;
+                                let mut out_l = gl + mono + ll + sl;
+                                let mut out_r = gr + mono + lr + sr_s;
+                                if st.bus_invert_r && !(st.gen_on && st.gen_invert_r) {
+                                    out_r = -out_r;
+                                }
+                                if st.mono_sum {
+                                    let ms = 0.5 * (out_l + out_r);
+                                    out_l = ms;
+                                    out_r = ms;
+                                }
+                                // Smooth 15 ms anti-click ramp after device open / hot-plug reconnect
+                                if st.fade_in < 1.0 {
+                                    st.fade_in = (st.fade_in + st.fade_step).min(1.0);
+                                    out_l *= st.fade_in;
+                                    out_r *= st.fade_in;
+                                }
+                                st.lim.process_stereo(out_l, out_r)
+                            };
+                            let _ = st.lb_prod.push((l, r));
+                            let a = l.abs().max(r.abs());
+                            if a > pk { pk = a; }
+                            sum_sq += 0.5 * (l * l + r * r);
+                            frames += 1;
+                            if frame.len() >= 2 {
+                                frame[0] = l;
+                                frame[1] = r;
+                                for extra in frame.iter_mut().skip(2) { *extra = 0.0; }
+                            } else if let Some(s0) = frame.first_mut() {
+                                *s0 = 0.5 * (l + r);
                             }
-                            Err(mpsc::RecvTimeoutError::Timeout) => {}
-                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        }
+
+                        let rms = if frames > 0 { (sum_sq / frames as f32).sqrt() } else { 0.0 };
+                        pk_c.store(pk.to_bits(), Ordering::Relaxed);
+                        rms_c.store(rms.to_bits(), Ordering::Relaxed);
+                        beat_c.store(st.met.current_beat() as u8, Ordering::Relaxed);
+                        mbar_c.store(st.met.current_bar(), Ordering::Relaxed);
+                        mbpm_c.store(st.met.current_bpm().to_bits(), Ordering::Relaxed);
+                        mgap_c.store(st.met.is_gap_muted(), Ordering::Relaxed);
+                        sp_c.store(st.stems.pos_frac().to_bits(), Ordering::Relaxed);
+                        spl_c.store(st.stems.playing, Ordering::Relaxed);
+                        lp_c.store(st.looper.playhead_frac().to_bits(), Ordering::Relaxed);
+                        lpl_c.store(st.looper.is_playing(), Ordering::Relaxed);
+                        va_c.store(st.vocalise.is_active(), Ordering::Relaxed);
+                        vf_c.store(st.vocalise.current_freq_hz().to_bits(), Ordering::Relaxed);
+                        vp_c.store(st.vocalise.progress_frac().to_bits(), Ordering::Relaxed);
+                        sq_c.store(st.chord.is_sequence_playing(), Ordering::Relaxed);
+                        blk_c.fetch_add(1, Ordering::Relaxed);
+                    },
+                    move |_err| {
+                        err_cb.store(true, Ordering::Release);
+                    },
+                    None,
+                );
+
+                match stream {
+                    Ok(st) if st.play().is_ok() => {
+                        out_sr_cb.store(sr, Ordering::Relaxed);
+                        if let Ok(mut dn) = out_dev_cb.lock() {
+                            *dn = dev_name.clone();
+                        }
+                        out_run_cb.store(true, Ordering::Relaxed);
+                        if let Some(rtx) = ready_tx_opt.take() {
+                            let _ = rtx.send(Ok((sr, dev_name.clone())));
+                        } else if !first_attempt {
+                            out_hp_cb.fetch_add(1, Ordering::Relaxed);
+                        }
+                        first_attempt = false;
+
+                        let mut last_blk = blk_cb.load(Ordering::Relaxed);
+                        let mut stall_ticks = 0u32;
+                        let mut poll_ticks = 0u32;
+                        while !stop_out.load(Ordering::Relaxed) {
+                            match rx.recv_timeout(std::time::Duration::from_millis(80)) {
+                                Ok(cmd) => {
+                                    let _ = cmd_prod.push(cmd);
+                                }
+                                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                                    stop_out.store(true, Ordering::Relaxed);
+                                    break;
+                                }
+                            }
+                            if err_flag.swap(false, Ordering::AcqRel) {
+                                break;
+                            }
+                            let cur_blk = blk_cb.load(Ordering::Relaxed);
+                            if cur_blk == last_blk {
+                                stall_ticks = stall_ticks.saturating_add(1);
+                                if stall_ticks >= 9 {
+                                    // Stream stalled silently (>= 720 ms) — reopen
+                                    break;
+                                }
+                            } else {
+                                last_blk = cur_blk;
+                                stall_ticks = 0;
+                            }
+                            poll_ticks = poll_ticks.saturating_add(1);
+                            if out_name_req.is_none() && poll_ticks >= 15 {
+                                poll_ticks = 0;
+                                if let Some(def) = host.default_output_device().and_then(|d| d.name().ok()) {
+                                    if def != dev_name {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        out_run_cb.store(false, Ordering::Relaxed);
+                        drop(st); // returns OutputDspState cleanly via ReturnOnDrop
+                        if !stop_out.load(Ordering::Relaxed) {
+                            thread::sleep(std::time::Duration::from_millis(250));
                         }
                     }
-                    out_run_cb.store(false, Ordering::Relaxed);
-                }
-                Err(e) => {
-                    let _ = ready_tx.send(Err(format!("Échec ouverture sortie : {e}")));
+                    _ => {
+                        out_run_cb.store(false, Ordering::Relaxed);
+                        if let Some(rtx) = ready_tx_opt.take() {
+                            let _ = rtx.send(Ok((48_000, "En attente de périphérique".into())));
+                        }
+                        first_attempt = false;
+                        thread::sleep(std::time::Duration::from_millis(400));
+                    }
                 }
             }
         });
 
-        let (sample_rate, output_device_name) = ready_rx
-            .recv()
-            .map_err(|_| "Thread audio interrompu".to_string())??;
+        let (init_sr, init_out_name) = ready_rx
+            .recv_timeout(std::time::Duration::from_millis(2500))
+            .unwrap_or_else(|_| Ok((48_000, "En attente de périphérique".into())))?;
+        sample_rate.store(init_sr, Ordering::Relaxed);
+        if let Ok(mut g) = output_device_name.lock() {
+            *g = init_out_name;
+        }
 
         let in_run_bg = input_running.clone();
         let in_sr_bg = input_sample_rate.clone();
+        let in_dev_bg = input_device_name.clone();
+        let in_hp_bg = hotplug_gen.clone();
         let in_name_req = input_name.map(|s| s.to_string());
         let (in_name_tx, in_name_rx) = mpsc::sync_channel::<String>(1);
         thread::spawn(move || {
-            let host = cpal::default_host();
-            let device = in_name_req
-                .as_deref()
-                .and_then(|target| {
-                    host.input_devices()
-                        .ok()
-                        .and_then(|mut ds| ds.find(|d| d.name().ok().as_deref() == Some(target)))
-                })
-                .or_else(|| host.default_input_device());
-            let device = match device {
-                Some(d) => d,
-                None => { let _ = in_name_tx.send("Aucune entrée".into()); return; }
-            };
-            let name = device.name().unwrap_or_else(|_| "Entrée 1".into());
-            let supported = match device.default_input_config() {
-                Ok(c) => c,
-                Err(_) => { let _ = in_name_tx.send("Entrée indisponible".into()); return; }
-            };
-            let isr = supported.sample_rate().0;
-            let channels = supported.channels() as usize;
-            let cfg: cpal::StreamConfig = supported.into();
-            let stream = device.build_input_stream(
-                &cfg,
-                move |data: &[f32], _| {
-                    for frame in data.chunks(channels.max(1)) {
-                        let l = frame[0];
-                        let r = if frame.len() >= 2 { frame[1] } else { l };
-                        let _ = in_prod.push((l, r));
-                    }
-                },
-                |_err| {},
-                None,
-            );
-            match stream {
-                Ok(st) if st.play().is_ok() => {
-                    in_sr_bg.store(isr, Ordering::Relaxed);
-                    in_run_bg.store(true, Ordering::Relaxed);
-                    let _ = in_name_tx.send(name);
-                    while !stop_in.load(Ordering::Relaxed) {
-                        thread::sleep(std::time::Duration::from_millis(120));
+            let prod_home = Arc::new(Mutex::new(Some(in_prod)));
+            let mut ready_in = Some(in_name_tx);
+            let mut first_in = true;
+
+            while !stop_in.load(Ordering::Relaxed) {
+                let host = cpal::default_host();
+                let device = in_name_req
+                    .as_deref()
+                    .and_then(|target| {
+                        host.input_devices()
+                            .ok()
+                            .and_then(|mut ds| ds.find(|d| d.name().ok().as_deref() == Some(target)))
+                    })
+                    .or_else(|| host.default_input_device());
+
+                let Some(device) = device else {
+                    if let Some(txi) = ready_in.take() {
+                        let _ = txi.send("Aucune entrée".into());
                     }
                     in_run_bg.store(false, Ordering::Relaxed);
-                }
-                _ => {
-                    let _ = in_name_tx.send("Entrée inactive".into());
+                    thread::sleep(std::time::Duration::from_millis(500));
+                    continue;
+                };
+                let name = device.name().unwrap_or_else(|_| "Entrée 1".into());
+                let supported = match device.default_input_config() {
+                    Ok(c) => c,
+                    Err(_) => {
+                        if let Some(txi) = ready_in.take() {
+                            let _ = txi.send("Entrée indisponible".into());
+                        }
+                        in_run_bg.store(false, Ordering::Relaxed);
+                        thread::sleep(std::time::Duration::from_millis(500));
+                        continue;
+                    }
+                };
+                let isr = supported.sample_rate().0;
+                let channels = supported.channels() as usize;
+                let cfg: cpal::StreamConfig = supported.into();
+
+                let Some(prod) = prod_home.lock().ok().and_then(|mut g| g.take()) else {
+                    thread::sleep(std::time::Duration::from_millis(120));
+                    continue;
+                };
+                let mut guarded = ReturnOnDrop { val: Some(prod), home: prod_home.clone() };
+                let err_flag = Arc::new(AtomicBool::new(false));
+                let err_cb = err_flag.clone();
+
+                let stream = device.build_input_stream(
+                    &cfg,
+                    move |data: &[f32], _| {
+                        let Some(p) = guarded.get_mut() else { return; };
+                        for frame in data.chunks(channels.max(1)) {
+                            let l = frame[0];
+                            let r = if frame.len() >= 2 { frame[1] } else { l };
+                            let _ = p.push((l, r));
+                        }
+                    },
+                    move |_err| {
+                        err_cb.store(true, Ordering::Release);
+                    },
+                    None,
+                );
+                match stream {
+                    Ok(st) if st.play().is_ok() => {
+                        in_sr_bg.store(isr, Ordering::Relaxed);
+                        if let Ok(mut g) = in_dev_bg.lock() {
+                            *g = name.clone();
+                        }
+                        in_run_bg.store(true, Ordering::Relaxed);
+                        if let Some(txi) = ready_in.take() {
+                            let _ = txi.send(name.clone());
+                        } else if !first_in {
+                            in_hp_bg.fetch_add(1, Ordering::Relaxed);
+                        }
+                        first_in = false;
+
+                        let mut poll = 0u32;
+                        while !stop_in.load(Ordering::Relaxed) {
+                            thread::sleep(std::time::Duration::from_millis(120));
+                            if err_flag.swap(false, Ordering::AcqRel) {
+                                break;
+                            }
+                            poll = poll.saturating_add(1);
+                            if in_name_req.is_none() && poll >= 12 {
+                                poll = 0;
+                                if let Some(def) = host.default_input_device().and_then(|d| d.name().ok()) {
+                                    if def != name {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        in_run_bg.store(false, Ordering::Relaxed);
+                        drop(st); // returns input producer cleanly via ReturnOnDrop
+                        if !stop_in.load(Ordering::Relaxed) {
+                            thread::sleep(std::time::Duration::from_millis(250));
+                        }
+                    }
+                    _ => {
+                        in_run_bg.store(false, Ordering::Relaxed);
+                        if let Some(txi) = ready_in.take() {
+                            let _ = txi.send("Entrée inactive".into());
+                        }
+                        first_in = false;
+                        thread::sleep(std::time::Duration::from_millis(400));
+                    }
                 }
             }
         });
-        let input_device_name = in_name_rx
-            .recv_timeout(std::time::Duration::from_millis(600))
+        let init_in_name = in_name_rx
+            .recv_timeout(std::time::Duration::from_millis(700))
             .unwrap_or_else(|_| "Entrée 1".into());
+        if let Ok(mut g) = input_device_name.lock() {
+            *g = init_in_name;
+        }
 
         Ok(Self {
             tx,
@@ -675,6 +995,7 @@ impl AudioEngineHandle {
             input_running,
             output_running,
             monitor_loopback,
+            hotplug_gen,
             peak_bits,
             rms_bits,
             beat,
@@ -705,16 +1026,28 @@ impl AudioEngineHandle {
     }
 
     pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
+        self.sample_rate.load(Ordering::Relaxed)
     }
 
     pub fn input_sample_rate(&self) -> u32 {
         self.input_sample_rate.load(Ordering::Relaxed)
     }
 
+    pub fn output_device_name(&self) -> String {
+        self.output_device_name.lock().map(|s| s.clone()).unwrap_or_else(|_| "Sortie standard".into())
+    }
+
+    pub fn input_device_name(&self) -> String {
+        self.input_device_name.lock().map(|s| s.clone()).unwrap_or_else(|_| "Entrée 1".into())
+    }
+
+    pub fn hotplug_generation(&self) -> u64 {
+        self.hotplug_gen.load(Ordering::Relaxed)
+    }
+
     pub fn active_analysis_sample_rate(&self) -> u32 {
         let use_lb = self.monitor_loopback.load(Ordering::Relaxed) || !self.input_running.load(Ordering::Relaxed);
-        if use_lb { self.sample_rate } else { self.input_sample_rate.load(Ordering::Relaxed) }
+        if use_lb { self.sample_rate.load(Ordering::Relaxed) } else { self.input_sample_rate.load(Ordering::Relaxed) }
     }
 
     pub fn is_loopback(&self) -> bool {
@@ -747,7 +1080,7 @@ impl AudioEngineHandle {
         AudioTelemetry {
             output_running: self.output_running.load(Ordering::Relaxed),
             input_running: self.input_running.load(Ordering::Relaxed),
-            sample_rate: self.sample_rate,
+            sample_rate: self.sample_rate.load(Ordering::Relaxed),
             input_sample_rate: self.input_sample_rate.load(Ordering::Relaxed),
             peak_dbfs: lin_to_db(pk),
             rms_dbfs: lin_to_db(rms),

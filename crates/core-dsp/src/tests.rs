@@ -451,3 +451,20 @@ fn chordpro_export_open_format() {
     assert!(txt.contains("{title: Demo}") && txt.contains("{capo: 2}") && txt.contains("["));
     let _ = std::fs::remove_file(tmp);
 }
+
+#[test]
+fn chord_synth_b0_bass_5string_not_clamped() {
+    let sr = 48_000.0_f32;
+    let mut synth = crate::generator::ChordSynth::new(sr);
+    synth.trigger(&[30.868]); // B0 (5-string bass low B)
+    let buf: Vec<f32> = (0..8192).map(|_| synth.next_sample()).collect();
+    let mut yin = YinPitchDetector::new(sr);
+    let pr = yin.detect_with_ref(&buf, 0.12, 440.0).expect("B0 detected by YIN");
+    assert!(
+        (pr.freq_hz - 30.868).abs() < 1.5,
+        "expected B0 ~30.87 Hz, got {} Hz ({}{})",
+        pr.freq_hz,
+        pr.note_name_fr,
+        pr.octave
+    );
+}

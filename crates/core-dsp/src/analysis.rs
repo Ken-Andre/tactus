@@ -70,6 +70,9 @@ impl YinPitchDetector {
         if samples.len() < needed {
             return None;
         }
+        // Always analyze the NEWEST samples so stale attack transients don't skew pitch lock
+        let base = samples.len() - needed;
+        let samples = &samples[base..];
         let win = self.max_tau;
         self.diff[0] = 0.0;
         self.cmndf[0] = 1.0;

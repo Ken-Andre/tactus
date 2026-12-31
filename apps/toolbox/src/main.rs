@@ -230,6 +230,9 @@ fn main() -> Result<(), slint::PlatformError> {
     win.set_dark_mode(is_dark);
     win.set_reduced_motion(cfg.reduced_motion);
     win.set_show_onboarding(cfg.show_onboarding);
+    if args.iter().any(|a| a == "--settings") {
+        win.set_show_settings(true);
+    }
 
     let pack_rows: Vec<PackRowData> = available_packs()
         .into_iter()
